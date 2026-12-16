@@ -1,5 +1,5 @@
 /** Print and WMTS math in Swiss LV95 (metres). No network dependencies. */
-import {cartographyForScale} from './cartography.mjs?v=2.7';
+import {cartographyForScale} from './cartography.mjs?v=3.3';
 export const PAPER = Object.freeze({
   A5:[148,210], A4:[210,297], A3:[297,420],
   A2:[420,594], A1:[594,841], A0:[841,1189]
@@ -15,12 +15,20 @@ export const SOURCES = Object.freeze({
   grau: {id:'ch.swisstopo.pixelkarte-farbe-pk25.noscale',label:'Landeskarte (grau)',ext:'jpeg',lastZoom:23},
   luftbild: {id:'ch.swisstopo.swissimage',label:'SWISSIMAGE Luftbild',ext:'jpeg',lastZoom:28}
 });
-export function dimensions(paper='A4',orientation='quer') {
+export function dimensions(paper='A4',orientation='quer',customWidth,customHeight) {
+  if(paper==='Benutzerdefiniert'){
+    // Width and height are the exact finished page dimensions in millimetres;
+    // for custom sheets, orientation is determined by these values, not swapped.
+    const w=Number(customWidth),h=Number(customHeight);
+    if(!Number.isFinite(w)||!Number.isFinite(h)||w<20||h<20||w>5000||h>5000)
+      throw new Error('Benutzerdefiniertes Format: Breite und Höhe zwischen 20 und 5000 mm eingeben.');
+    return [w,h];
+  }
   const p=PAPER[paper]; if(!p) throw new Error('Ungültiges Papierformat');
   return orientation==='quer'?[p[1],p[0]]:[p[0],p[1]];
 }
 export function layout(config) {
-  const [w,h]=dimensions(config.paper,config.orientation);
+  const [w,h]=dimensions(config.paper,config.orientation,config.customWidth,config.customHeight);
   const margin=Number(config.margin), scale=Number(config.scale), dpi=Number(config.dpi);
   const e=Number(config.e),n=Number(config.n);
   if(!(Number.isFinite(margin)&&margin>=0&&margin*2<Math.min(w,h))) throw new Error('Ungültiger Seitenrand');
@@ -30,7 +38,8 @@ export function layout(config) {
   const innerW=w-2*margin,innerH=h-2*margin;
   const groundW=innerW*scale/1000,groundH=innerH*scale/1000;
   const b={minE:e-groundW/2,maxE:e+groundW/2,minN:n-groundH/2,maxN:n+groundH/2};
-  return {w,h,margin,innerW,innerH,scale,dpi,e,n,groundW,groundH,b,targetResolution:scale*0.0254/dpi};
+  return {w,h,margin,innerW,innerH,scale,dpi,e,n,groundW,groundH,b,targetResolution:scale*0.0254/dpi,
+    mapStyle:config.mapStyle??'auto'};
 }
 export function resolutionZoom(target,source='karte') {
   const maxZ=SOURCES[source]?.lastZoom??23;
@@ -51,15 +60,15 @@ export function enumerateTiles(bounds,z) {
   for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) arr.push({x,y,z,minE:e0+x*s,maxN:n0-y*s});
   return arr;
 }
-export function tileUrl(source,z,x,y,scale) {
+export function tileUrl(source,z,x,y,scale,mapStyle='auto') {
   const s=SOURCES[source];if(!s)throw new Error('Unbekannte Kartenquelle');
   // Explicit per-scale WMTS layer; the catch-all layer silently changes style on zoom.
-  const id=(source==='karte'||source==='grau')?cartographyForScale(scale).wmts:s.id;
+  const id=(source==='karte'||source==='grau')?cartographyForScale(scale,mapStyle).wmts:s.id;
   return `https://wmts.geo.admin.ch/1.0.0/${id}/default/current/2056/${z}/${x}/${y}.${s.ext}`;
 }
 export function tilePlan(config) {
   const l=layout(config);
-  const style=(config.source==='karte'||config.source==='grau')?cartographyForScale(l.scale):null;
+  const style=(config.source==='karte'||config.source==='grau')?cartographyForScale(l.scale,l.mapStyle):null;
   const z=resolutionZoom(l.targetResolution,config.source);
   const tiles=enumerateTiles(l.b,z),r=RESOLUTIONS[z];
   return {...l,z,resolution:r,actualDpi:config.scale*0.0254/r,tiles,style};

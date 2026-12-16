@@ -1,12 +1,12 @@
 /** Official high-resolution swisstopo STAC GeoTIFF product discovery, EPSG:2056. */
-import {stacBbox} from './core.mjs?v=2.7';
-import {cartographyForScale,OFFICIAL_MAP_SERIES} from './cartography.mjs?v=2.7';
+import {stacBbox} from './core.mjs?v=3.3';
+import {cartographyForScale,OFFICIAL_MAP_SERIES} from './cartography.mjs?v=3.3';
 
 export const MAP_SERIES=OFFICIAL_MAP_SERIES;
 export const ORTHO_COLLECTION='ch.swisstopo.swissimage-dop10';
-export function choosePrintProduct(scale,mode='karte'){
+export function choosePrintProduct(scale,mode='karte',mapStyle='auto'){
   if(mode==='luftbild')return {collection:ORTHO_COLLECTION,scale:null,expectedGsd:.1,description:'SWISSIMAGE Orthofoto (10 cm / regional 25 cm)'};
-  const chosen=cartographyForScale(scale);
+  const chosen=cartographyForScale(scale,mapStyle);
   return {...chosen,expectedGsd:chosen.scale/20000,description:`Swiss Map Raster 1:${chosen.scale.toLocaleString('de-CH')} (508 dpi im Nennmassstab)`};
 }
 export function expectedNativeDpi(scale,sourceGsd){return Number(scale)*.0254/sourceGsd;}
@@ -55,8 +55,8 @@ export function selectPrintAssets(features,{mode='karte',collection='',preferMet
   }
   return [...chosen.values()];
 }
-export async function discoverPrintAssets(bounds,{mode='karte',scale=25000,signal,onProgress=()=>{},limit=1000}={}){
-  const product=choosePrintProduct(scale,mode);
+export async function discoverPrintAssets(bounds,{mode='karte',scale=25000,mapStyle='auto',signal,onProgress=()=>{},limit=1000}={}){
+  const product=choosePrintProduct(scale,mode,mapStyle);
   const bbox=stacBbox(bounds).join(',');
   let url=`https://data.geo.admin.ch/api/stac/v1/collections/${encodeURIComponent(product.collection)}/items?bbox=${bbox}&limit=100`;
   let features=[];const visited=new Set();

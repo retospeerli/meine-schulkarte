@@ -1,6 +1,6 @@
-import {toPaper} from './core.mjs?v=2.7';
-import {choosePrintProduct,discoverPrintAssets,printPixels,expectedNativeDpi,verifyTileCoverage} from './printdata.mjs?v=2.7';
-import {applyGeometryPath,highlightParts} from './regions.mjs?v=2.7';
+import {toPaper} from './core.mjs?v=3.3';
+import {choosePrintProduct,discoverPrintAssets,printPixels,expectedNativeDpi,verifyTileCoverage} from './printdata.mjs?v=3.3';
+import {applyGeometryPath,highlightParts} from './regions.mjs?v=3.3';
 const MASK_LIGHTEN_ALPHA=.26;
 
 function intersection(a,b){
@@ -65,18 +65,18 @@ export function colourizeBlock(raw,w,h,region,l,total,x0,y0,mode){
   return out;
 }
 /** Open TIFFs by Range requests, then draw and embed one page at 508 dpi in 512x512 chunks. */
-export async function createOriginalRasterPdf(l,mode,region,localFiles,{signal,onProgress=()=>{},freshPdf,addAttribution,maxSources=12000,streamPdf=null}={}){
+export async function createOriginalRasterPdf(l,mode,region,localFiles,{signal,onProgress=()=>{},freshPdf,addAttribution,drawPdfOverlay=null,drawStreamOverlay=null,maxSources=12000,streamPdf=null}={}){
   if(!globalThis.GeoTIFF?.fromUrl)throw new Error('GeoTIFF.js nicht geladen. Internet/CDN prüfen.');
   if(!streamPdf&&!globalThis.jspdf?.jsPDF)throw new Error('PDF-Bibliothek nicht geladen.');
   const total=printPixels(l);
   if(total.blocks>12000)throw new Error(`${total.blocks} Druckbildblöcke übersteigen die begrenzte Browserkapazität. Druckmassstab oder DPI anpassen.`);
   onProgress(`Druckraster: ${total.width.toLocaleString('de-CH')} × ${total.height.toLocaleString('de-CH')} Pixel (${l.dpi} dpi) …`);
-  let assets,product=choosePrintProduct(l.scale,mode);
+  let assets,product=choosePrintProduct(l.scale,mode,l.mapStyle);
   if(localFiles.length){
     assets=localFiles.map(file=>({file,href:'',year:0}));
     if(assets.length>maxSources)throw new Error(`Zu viele lokale Dateien (maximal ${maxSources}).`);
   }else{
-    const found=await discoverPrintAssets(l.b,{mode,scale:l.scale,signal,onProgress,limit:maxSources});
+    const found=await discoverPrintAssets(l.b,{mode,scale:l.scale,mapStyle:l.mapStyle,signal,onProgress,limit:maxSources});
     assets=found.assets;product=found.product;
   }
   // SWISSIMAGE consists of 1-km GeoTIFFs. Open on demand to support A0 without
@@ -193,7 +193,8 @@ export async function createOriginalRasterPdf(l,mode,region,localFiles,{signal,o
         await new Promise(resolve=>setTimeout(resolve,0));
       }
     }
-    if(!streamPdf)addAttribution(pdf,l);
+    if(streamPdf&&drawStreamOverlay)await drawStreamOverlay(streamPdf,l);
+    if(!streamPdf){if(drawPdfOverlay)drawPdfOverlay(pdf,l);addAttribution(pdf,l);}
     return {pdf,product,nativeDpi,blocks:total.blocks};
   }finally{for(const entry of [...opened,...active.values()])try{entry.tif.close?.();}catch{}}
 }

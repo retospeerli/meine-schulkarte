@@ -1,4 +1,4 @@
-# Schweizer Kartengenerator – Version 2.6
+# Schweizer Kartengenerator – Version 3.3
 
 Statische Webanwendung für **GitHub Pages**, ohne Backend, von Reto Speerli. Drei Betriebsarten: Landeskarte, SWISSIMAGE-Luftbild, Höhenlinien für Graukarton-Schichtreliefs. Zusätzliche Farbmaske für **politische Gemeinden oder Kantone**.
 
@@ -12,9 +12,9 @@ Lokal testen: `python3 -m http.server 8000` im Ordner starten, dann `http://loca
 
 Der **Standardexport** nutzt originalgetreue **Swiss Map Raster**-GeoTIFFs über den swisstopo-STAC-Dienst, nicht die kleine WMTS-Kachelpyramide. Quelle ist die **KREL**-Farbkombination mit Relief.
 
-**Kartografisch massstabsgebundene Datenquellen, identisch in Vorschau und Druck:**
+**Separat wählbare Kartenlayouts (unabhängig vom tatsächlichen Druckmassstab):**
 
-| Gewählter Massstab | Kartenserie | WMS-Vorschau und Schnelldruck | 508-dpi-Originaldruck |
+| Gewähltes Kartenlayout | Kartenserie | WMS-Vorschau und Schnelldruck | Original-Rasterquelle |
 |---|---|---|---|
 | 1:10'000 | SMR10 | `ch.swisstopo.landeskarte-farbe-10` | `ch.swisstopo.landeskarte-farbe-10` |
 | 1:25'000 | SMR25 | `ch.swisstopo.pixelkarte-farbe-pk25.noscale` | dieselbe STAC-Collection |
@@ -26,7 +26,7 @@ Der **Standardexport** nutzt originalgetreue **Swiss Map Raster**-GeoTIFFs über
 
 Die App nutzt nun **nie** den automatisch umschaltenden Sammellayer `ch.swisstopo.pixelkarte-farbe` für Landeskarte oder Karte grau. Die **Original-Kartengrafik** (Schrift, Signaturen, Selektions- und Generalisierungsregeln) stammt bei den offiziellen Massstäben aus derselben nationalen Kartenserie. Die Graukarte wird aus derselben Kartengrafik in Graustufen ausgegeben.
 
-Bei einem frei gewählten **Zwischenmassstab** (z. B. 1:40'000) wird die nächstgeeignete amtliche Karte (hier SMR50) für die exakte Druckgeometrie im gewünschten Massstab skaliert. Das ist **keine neue amtliche Kartengrafik** – die App zeigt Produkt und Vergrösserung in Prozent offen an. Eine amtliche Ausgabe mit exakt passenden Beschriftungen/Signaturen ist deshalb nur bei den sieben offiziell unterstützten Massstäben möglich. Für Landeskarten ausserhalb 1:10'000 bis 1:1'000'000 gibt die App eine Fehlermeldung statt eine falsche Normqualität aus; Luftbilder/Höhenlinien bleiben auch ausserhalb dieses Bereichs frei skalierbar.
+Bei einem frei gewählten **Zwischenmassstab** (z. B. 1:40'000) wird die nächstgeeignete amtliche Karte (hier SMR50) für die exakte Druckgeometrie im gewünschten Massstab skaliert. Das ist **keine neue amtliche Kartengrafik** – die App zeigt Produkt und Vergrösserung in Prozent offen an. Eine amtliche Ausgabe mit exakt passenden Beschriftungen/Signaturen ist deshalb nur bei den sieben offiziell unterstützten Massstäben möglich. Das Kartenlayout lässt sich zusätzlich ausdrücklich festlegen (z. B. LK25 bei Druckmassstab 1:5'000); der geografische Massstab und die tatsächliche Druckgeometrie werden dadurch nicht verändert.
 
 Die Landeskarten-Vorschau wird aus dem expliziten WMS-Layer gerendert. Die normgetreuen Druckdaten stammen als `KREL`-TIFF aus dem jeweils gleichen Kartenprodukt. Lokal zugefügte TIFFs müssen die zur Karte passende native Bodenpixelweite (508 dpi im Nennmassstab) aufweisen; andernfalls wird die Ausgabe abgebrochen. Der WMS-Schnell-PDF-Export bleibt ein qualitativ niedrigeres Verfahren und **kein** Ersatz für das GeoTIFF-Druck-PDF.
 
@@ -164,7 +164,7 @@ nicht end-to-end ausgeführt werden. Die internen Tests prüfen PDF-Struktur,
 Seitengeometrie, Quellwahl und Simulation von Blöcken.
 
 
-## Version 3.1 – Optionales Höhenlinien-Büchlein
+## Version 3.2 – Optionales Höhenlinien-Büchlein
 
 Im Modus **Höhenlinien** kann die Checkbox **«PDF als Höhenlinien-Büchlein»** aktiviert werden. Der normale PDF-Export erstellt dann ein **mehrseitiges Vektor-PDF**, dessen Seiten aufsteigend nach Höhe sortiert sind. Alle einzelnen Kurven einer Höhenstufe (auch getrennte Hügel/Insellinien) liegen **zusammen auf derselben Seite**; die nächste Höhenstufe erhält die nächste Seite.
 
@@ -173,26 +173,16 @@ Alle Seiten behalten dasselbe DIN-Format, dieselbe Orientierung, dieselbe LV95-K
 **Ohne Häkchen** wird weiterhin wie bisher das Gesamt-PDF erzeugt. Der vorhandene SVG-Gesamtexport und die ZIP-Datei mit einzelnen SVG-Stufen bleiben bestehen. Das Büchlein enthält exakte *Höhenlinien* als Vektoren, aber noch keine automatisch geschlossenen Karton-Ausschnittflächen. Alle Seiten bei **100 % / tatsächliche Grösse** drucken.
 
 
-## Neu in 2.9
+## Version 3.2: Benutzerdefinierte Papierformate
 
-- Das optionale Höhenlinien-Büchlein beginnt nun mit einer Titelseite/Gesamtübersicht.
-- Jede Folgeseite zeigt genau eine Höhenstufe.
-- Auf jeder Folgeseite ist die wegzuschneidende Fläche schraffiert dargestellt.
-- Offene Konturen am Blattrand werden weiterhin als Linien gezeigt; die Schraffur basiert auf geschlossenen Konturen dieser Höhe.
+Neben DIN A5 bis A0 steht in der Papierauswahl neu **Benutzerdefiniert** zur Verfügung. Nach Auswahl Breite und Höhe in Millimetern eingeben (je 20–5000 mm, Zehntelmillimeter möglich). Diese Masse werden direkt für Vorschau, PDF, SVG und Reliefschablonen übernommen. Bei benutzerdefinierten Formaten legt Breite × Höhe die Ausrichtung fest; bei DIN bleibt Hoch-/Querformat wählbar. Der Kartenmassstab und die Auswahl der swisstopo-Kartenserie werden **nicht** geändert. Grossformatige Exporte sind weiterhin durch Browserressourcen, Datenverfügbarkeit und die technischen Drucklimits der Ausgabegeräte beschränkt. Bei der Druckerei auf 100 % / tatsächliche Grösse drucken.
 
 
-## Neu in 3.0
+## Version 3.3 – unabhängiger Druckmassstab und swisstopo-Kartenlayout
 
-- Das Höhenlinien-Büchlein enthält keinerlei Text mehr.
-- Blatt 1 zeigt alle Höhenlinien zusammen.
-- Alle folgenden Blätter zeigen jeweils nur eine Höhenstufe.
-- Schraffuren, Titel, Seitenzahlen und Fusszeilen wurden vollständig entfernt.
-- Ein Fehler im PDF-Clip wurde korrigiert; die Höhenlinien werden nun tatsächlich gezeichnet.
-
-
-## Neu in 3.1
-
-- Der Rand des Reliefs wird jetzt auf jeder Seite des Höhenlinien-Büchleins mitgezeichnet.
-- Auf jeder Höhenstufen-Seite wird zusätzlich die nackte Höhenzahl ausgegeben.
-- Das erste Blatt bleibt die Gesamtübersicht aller Höhenlinien.
-- Weitere Beschriftungen, Titel oder Seitenzahlen bleiben weiterhin unterdrückt.
+- **Tatsächlicher Druckmassstab**: Kartenausdehnung und nachmessbarer Papiermassstab (z. B. 1:5’000).
+- **swisstopo-Kartenlayout**: eigenständige Auswahl der LK10, LK25, LK50, LK100, LK200, LK500 und LK1000.
+- Standard `Automatisch` übernimmt die bisherige massstabsabhängige Kartenserienwahl.
+- Für Beispiel LK25 / Druck 1:5’000 bleiben Karte, Signaturen und Beschriftungen der LK25 erhalten; sie werden gegenüber dem Original fünfmal so gross. Originalquellen gewinnen dabei keine zusätzlichen Details.
+- Beide Druckwege (WMS und Original-COG) sowie die Vorschau verwenden die gleiche gewählte Kartenserie; Massstab und LV95-Umrechnung bleiben davon unabhängig.
+- Luftbilder, Reliefhöhenlinien, Kartonbüchlein und Gebietsmasken bleiben unverändert.

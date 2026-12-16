@@ -32,9 +32,9 @@ test('benutzerdefinierter Druckmassstab 1:40k bleibt exakt und meldet LK50 als v
  assert.equal(plan.groundW,11480);
  assert.match(cartographyDescription(style),/125 %/);
 });
-test('unter 1:10k und über 1:1 Mio keine irreführende Landeskarte, aber Luftbild bleibt möglich',()=>{
- assert.throws(()=>cartographyForScale(5000),/1:10/);
- assert.throws(()=>choosePrintProduct(2000000),/1:10/);
+test('Druckmassstab darf auch ausserhalb der offiziellen Layout-Nennmassstäbe liegen',()=>{
+ assert.equal(cartographyForScale(5000).scale,10000);
+ assert.equal(choosePrintProduct(2000000).scale,1000000);
  assert.ok(tilePlan({...cfg,source:'luftbild',scale:5000}).tiles.length>0);
  assert.equal(choosePrintProduct(5000,'luftbild').scale,null);
 });

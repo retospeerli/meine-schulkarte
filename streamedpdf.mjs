@@ -44,6 +44,22 @@ export class IncrementalA0Pdf {
     this.commands.push(`q ${num(pw)} 0 0 ${num(ph)} ${num(x)} ${num(y)} cm /${name} Do Q\n`);
     return id;
   }
+  async drawLineMm(x1Mm,y1Mm,x2Mm,y2Mm,{rgb=[45,61,84],widthPt=.32}={}){
+    if(this.closed||this.done)throw new Error('PDF ist bereits abgeschlossen.');
+    const [r,g,b]=rgb;
+    const x1=mmToPt(x1Mm), y1=this.h-mmToPt(y1Mm), x2=mmToPt(x2Mm), y2=this.h-mmToPt(y2Mm);
+    this.commands.push(`q ${num(widthPt)} w ${num(r/255)} ${num(g/255)} ${num(b/255)} RG ${num(x1)} ${num(y1)} m ${num(x2)} ${num(y2)} l S Q\n`);
+  }
+  async drawTextMm(text,xMm,yMm,{align='left',sizePt=8,rgb=[45,61,84]}={}){
+    if(this.closed||this.done)throw new Error('PDF ist bereits abgeschlossen.');
+    const [r,g,b]=rgb;
+    const safe=safeString(text);
+    const est=text.length*sizePt*0.56;
+    const xPt=mmToPt(xMm), yPt=this.h-mmToPt(yMm);
+    const tx=align==='center'?xPt-est/2:align==='right'?xPt-est:xPt;
+    this.commands.push(`BT /F1 ${num(sizePt)} Tf ${num(r/255)} ${num(g/255)} ${num(b/255)} rg 1 0 0 1 ${num(tx)} ${num(yPt)} Tm (${safe}) Tj ET\n`);
+  }
+
   async imageCanvas(canvas,box,{quality=.97}={}){
     if(typeof canvas?.toBlob!=='function')throw new Error('Browser unterstützt den JPEG-Export nicht.');
     const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('JPEG-Konvertierung fehlgeschlagen.')),'image/jpeg',quality));

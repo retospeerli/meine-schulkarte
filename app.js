@@ -1,27 +1,42 @@
-import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=2.7';
-import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=2.7';
-import {computeContours,svgForContours} from './contours.mjs?v=2.7';
-import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=2.7';
-import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=2.7';
-import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=2.7';
-import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=2.7';
-import {wmsGetMapUrl,printedBlockBounds} from './mapservice.mjs?v=2.7';
-import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=2.7';
-import {ContourBookletPdf} from './contourbook.mjs?v=3.1';
+import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.5';
+import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.5';
+import {computeContours,svgForContours} from './contours.mjs?v=3.5';
+import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.5';
+import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.5';
+import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.5';
+import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.5';
+import {wmsGetMapUrl,printedBlockBounds} from './mapservice.mjs?v=3.3';
+import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.5';
+import {ContourBookletPdf} from './contourbook.mjs?v=3.5';
+import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming} from './grid.mjs?v=3.5';
 
 const $=id=>document.getElementById(id);
 const sheet=$('sheet'),canvas=$('preview'),ctx=canvas.getContext('2d');
-const inputs=['paper','orientation','east','north','scale','margin','dpi','interval','sampling','stroke','majorEvery'];
+const inputs=['paper','orientation','customWidth','customHeight','east','north','scale','mapStyle','margin','dpi','interval','sampling','stroke','majorEvery','gameGridStep'];
 const cache=new Map(),mapPreviewCache=new Map();let mode='karte',contourResult=null,contourLayout=null,aborter=null,renderTimer=null,working=false,selectedRegion=null;
 const MASK_LIGHTEN_ALPHA=.26;
 const abortErr=()=>new DOMException('Abgebrochen','AbortError');
 
 function cfg(){return {
   source:mode==='kontur'?'grau':mode,
-  paper:$('paper').value,orientation:$('orientation').value,
+  paper:$('paper').value,
+  orientation:$('paper').value==='Benutzerdefiniert'
+    ?(Number($('customWidth').value)>Number($('customHeight').value)?'quer':'hoch')
+    :$('orientation').value,
+  customWidth:$('customWidth').value===''?NaN:Number($('customWidth').value),
+  customHeight:$('customHeight').value===''?NaN:Number($('customHeight').value),
   e:Number($('east').value),n:Number($('north').value),scale:Number($('scale').value),
-  margin:Number($('margin').value),dpi:Number($('dpi').value)
+  mapStyle:$('mapStyle').value,
+  margin:Number($('margin').value),dpi:Number($('dpi').value),
+  gameGridEnabled:$('gameGridEnabled').checked,
+  gameGridStep:Number($('gameGridStep').value)
 };}
+function syncPaperFields(){
+  const custom=$('paper').value==='Benutzerdefiniert';
+  $('customPaperArea').hidden=!custom;
+  $('orientationField').hidden=custom;
+  $('orientation').disabled=custom;
+}
 function status(s,type=''){$('messages').textContent=s;$('messages').className='messages '+type;}
 function errorText(e){return e?.name==='AbortError'?'Abgebrochen.':(e?.message||String(e));}
 function format(n,d=0){return Number(n).toLocaleString('de-CH',{maximumFractionDigits:d});}
@@ -56,6 +71,9 @@ function renderFrame(l){
 function finishFrame(l){
   ctx.restore();
   if(l.margin>0){ctx.strokeStyle='#d7dce5';ctx.lineWidth=.15;ctx.strokeRect(l.margin,l.margin,l.innerW,l.innerH);}
+}
+function currentGameGrid(l){
+  return buildGameGrid(l,cfg().gameGridEnabled,cfg().gameGridStep);
 }
 function drawContours(l,result){
   ctx.strokeStyle='#243a50';ctx.lineCap='round';ctx.lineJoin='round';
@@ -146,7 +164,7 @@ function draw(){
   let l,plan;
   try {l=layout(cfg());plan=mode==='luftbild'?tilePlan(cfg()):null;}
   catch(e){status(errorText(e),'error');$('cartographyInfo').textContent=errorText(e);$('quality').textContent='Keine massstabsgetreue Landeskarten-Ausgabe möglich.';return;}
-  const style=(mode==='karte'||mode==='grau')?cartographyForScale(l.scale):null;
+  const style=(mode==='karte'||mode==='grau')?cartographyForScale(l.scale,l.mapStyle):null;
   $('cartographyInfo').hidden=!style;
   if(style){
     $('cartographyInfo').textContent=cartographyDescription(style);
@@ -168,7 +186,7 @@ function draw(){
     ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
     for(const tile of tiles){
       const [x,y]=toPaper(l,tile.minE,tile.maxN),k=`${mode}:${style?.wmts||SOURCES[mode].id}:${z}:${tile.x}:${tile.y}`;
-      const entry=previewTile(k,tileUrl(mode,z,tile.x,tile.y,l.scale));
+      const entry=previewTile(k,tileUrl(mode,z,tile.x,tile.y,l.scale,l.mapStyle));
       if(entry.state==='ready') {
         if((selectedRegion && mode!=='grau') || mode==='grau'){
           ctx.filter='grayscale(1)';
@@ -200,16 +218,18 @@ function draw(){
     $('tileText').textContent=`WMTS: ${loaded}/${tiles.length} Kacheln · ${style?.label||'SWISSIMAGE'} · Zoom ${z}`;
   }
   finishFrame(l);
+  const gameGrid=currentGameGrid(l);
+  if(gameGrid)drawGameGridCanvas(ctx,l,gameGrid);
   const n=mode==='kontur'?'Höhenlinien – swissALTI³D':SOURCES[mode].label;
   $('extentText').textContent=`${(l.groundW/1000).toFixed(2)} × ${(l.groundH/1000).toFixed(2)} km Gelände`;
   $('detailText').textContent=`Zentrum: ${format(l.e)} / ${format(l.n)} · ${n}`;
-  $('paperText').textContent=`${cfg().paper} ${cfg().orientation==='quer'?'quer':'hoch'} · 1:${format(l.scale)}`;
+  $('paperText').textContent=`${cfg().paper==='Benutzerdefiniert'?`Benutzerdefiniert ${format(l.w,1)} × ${format(l.h,1)} mm`:cfg().paper+' '+(cfg().orientation==='quer'?'quer':'hoch')} · 1:${format(l.scale)}`;
   if(mode==='kontur'){
     try{let h=newHeightGrid(l.b,Number($('sampling').value));$('tileText').textContent=`Raster: ${format(h.nx)} × ${format(h.ny)} · ${format(h.nx*h.ny)} Werte · ca. ${format(estimatedHeightTileCount(l.b))} Höhenkacheln (2 m)`;}
     catch(e){$('tileText').textContent=e.message;}
     $('quality').textContent=`Vektor-PDF und SVG: exakt 1:${format(l.scale)} bei 100 % Druck. Höhenraster aus swissALTI³D (2 m Quelldaten).`;
   }else{
-    const target=printPixels(l),p=choosePrintProduct(l.scale,mode),expected=expectedNativeDpi(l.scale,p.expectedGsd);
+    const target=printPixels(l),p=choosePrintProduct(l.scale,mode,l.mapStyle),expected=expectedNativeDpi(l.scale,p.expectedGsd);
     if($('exportSource').value==='original'){
       $('quality').textContent=`${style?style.label+' · ':''}${mode==='luftbild'?'SWISSIMAGE-Streaming-PDF (A0-fähig)':'Originaldruck'}: ${l.dpi} dpi · ${format(target.width)} × ${format(target.height)} Pixel · ${format(target.blocks)} Blöcke. Quelle: ${p.description}. Erwartete Quellauflösung: ${format(expected)} dpi${mode==='luftbild'?' (SWISSIMAGE je nach Gebiet)':''}. ${expected+1<l.dpi?'Achtung: Quellendetails unter Druck-DPI, keine künstlichen Details!':''}`;
     }else if(style) $('quality').textContent=`${style.label} · WMS-Schnelldruck: ${l.dpi} dpi als PDF-Ausgaberaster. Kein Original-COG: WMS-Kartenbilder ersetzen die originalen 508-dpi-Druckdaten NICHT.`;
@@ -262,9 +282,15 @@ function saveBlob(data,name,mime){
   const u=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),20000);
 }
-function fileStem(){return `CH_${cfg().paper}_${cfg().orientation}_1-${cfg().scale}_${Math.round(cfg().e)}-${Math.round(cfg().n)}`;}
+function fileStem(){
+  const c=cfg();
+  const size=c.paper==='Benutzerdefiniert'
+    ?`Benutzerdefiniert_${c.customWidth}x${c.customHeight}mm`
+    :`${c.paper}_${c.orientation}`;
+  return `CH_${size}_1-${c.scale}_${Math.round(c.e)}-${Math.round(c.n)}`;
+}
 async function pdfWmsMap(l,signal){
-  const style=cartographyForScale(l.scale);
+  const style=cartographyForScale(l.scale,l.mapStyle);
   const total=printPixels(l),chunk=1024;
   const cols=Math.ceil(total.width/chunk),rows=Math.ceil(total.height/chunk);
   const blocks=cols*rows;
@@ -303,7 +329,9 @@ async function pdfWmsMap(l,signal){
         await new Promise(resolve=>setTimeout(resolve,0));
       }
   }
-  pdf.restoreGraphicsState();addAttribution(pdf,l);
+  pdf.restoreGraphicsState();
+  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  addAttribution(pdf,l);
   return pdf;
 }
 async function pdfMap(l,signal){
@@ -317,7 +345,7 @@ async function pdfMap(l,signal){
     if(signal.aborted)throw abortErr();
     const batch=plan.tiles.slice(index,index+6);
     const loaded=await Promise.all(batch.map(async tile=>{
-      const url=tileUrl(mode,plan.z,tile.x,tile.y,l.scale);
+      const url=tileUrl(mode,plan.z,tile.x,tile.y,l.scale,l.mapStyle);
       let response=null;
       for(let attempt=0;attempt<3;attempt++){
         try{response=await fetch(url,{signal});if(response.ok)break;
@@ -351,7 +379,9 @@ async function pdfMap(l,signal){
     // Yield to browser after each batch to keep buttons responsive.
     await new Promise(ok=>setTimeout(ok,0));
   }
-  pdf.restoreGraphicsState();addAttribution(pdf,l);
+  pdf.restoreGraphicsState();
+  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  addAttribution(pdf,l);
   return pdf;
 }
 async function prepareContours(signal){
@@ -383,7 +413,9 @@ function pdfContour(l,result){
       pdf.stroke();
     }
   }
-  pdf.restoreGraphicsState();addAttribution(pdf,l);return pdf;
+  pdf.restoreGraphicsState();
+  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  addAttribution(pdf,l);return pdf;
 }
 async function runTask(fn){
   if(working)return;working=true;aborter=new AbortController();
@@ -409,12 +441,11 @@ async function downloadPdf(){
           booklet=new ContourBookletPdf(output.sink,l,result,{
             strokeMm:Number($('stroke').value),
             title:'Graukarton Hoehenstufen 1:'+l.scale,
-            interval:Number($('interval').value),
             onProgress:s=>status(s)
           });
           const info=await booklet.create(signal);
           if(output.reveal)await output.reveal();
-          status(`Höhenlinien-Büchlein erstellt: ${info.pages} Seiten, Blatt 1 mit allen Höhenlinien; danach je eine Höhenstufe pro Seite mit Relief-Rand und Höhenzahl, ${l.w} × ${l.h} mm, Massstab 1:${format(l.scale)}. Druck bei 100 %.`, 'success');
+          status(`Höhenlinien-Büchlein erstellt: ${info.pages} Seiten, Blatt 1 Übersicht und danach je eine Höhenstufe mit Relief-Rand und Höhenzahl, ${l.w} × ${l.h} mm, Massstab 1:${format(l.scale)}. Druck bei 100 %.`, 'success');
         }catch(e){
           if(booklet)await booklet.abort().catch(()=>{});
           else await output.sink.abort().catch(()=>{});
@@ -436,7 +467,8 @@ async function downloadPdf(){
         try{
           await streamed.start();
           const {nativeDpi}=await createOriginalRasterPdf(l,mode,selectedRegion,[...$('mapFiles').files],{
-            signal,onProgress:s=>status(s),streamPdf:streamed
+            signal,onProgress:s=>status(s),streamPdf:streamed,
+            drawStreamOverlay:(pdf,layout)=>drawGameGridStreaming(pdf,layout,currentGameGrid(layout))
           });
           if(signal.aborted)throw abortErr();
           const info=await streamed.finish();
@@ -447,7 +479,9 @@ async function downloadPdf(){
       }
       if($('exportSource').value==='original'){
         const {pdf,nativeDpi}=await createOriginalRasterPdf(l,mode,selectedRegion,[...$('mapFiles').files],{
-          signal,onProgress:s=>status(s),freshPdf,addAttribution
+          signal,onProgress:s=>status(s),freshPdf,addAttribution,
+          drawPdfOverlay:(pdf,layout)=>{ const gameGrid=currentGameGrid(layout); if(gameGrid)drawGameGridPdf(pdf,layout,gameGrid); },
+          drawStreamOverlay:(pdf,layout)=>drawGameGridStreaming(pdf,layout,currentGameGrid(layout))
         });
         if(signal.aborted)throw abortErr();
         pdf.save('Original_'+l.dpi+'dpi_'+fileStem()+'.pdf');
@@ -568,6 +602,7 @@ $('selectCanton').addEventListener('click',async()=>{
   }catch(e){status('Kantonswahl fehlgeschlagen: '+errorText(e),'error');}
 });
 $('exportSource').addEventListener('change',schedule);
+$('gameGridEnabled').addEventListener('change',schedule);
 $('mapFiles').addEventListener('change',()=>{
   status(`${$('mapFiles').files.length} lokale Karten-GeoTIFFs ausgewählt.`);
   if($('mapFiles').files.length&&$('exportSource').value==='wmts')$('exportSource').value='original';
@@ -575,16 +610,22 @@ $('mapFiles').addEventListener('change',()=>{
 });
 
 for(const id of inputs){
-  $(id).addEventListener('change',()=>{if(!['stroke','majorEvery'].includes(id))invalidateContours();schedule();});
-  $(id).addEventListener('input',()=>{if(id!=='stroke'&&id!=='majorEvery')invalidateContours();schedule();});
+  $(id).addEventListener('change',()=>{
+    if(id==='paper')syncPaperFields();
+    if(!['stroke','majorEvery','mapStyle'].includes(id))invalidateContours();schedule();
+  });
+  $(id).addEventListener('input',()=>{
+    if(id==='paper')syncPaperFields();
+    if(!['stroke','majorEvery','mapStyle'].includes(id))invalidateContours();schedule();
+  });
 }
 for(const btn of document.querySelectorAll('.mode'))btn.addEventListener('click',()=>setMode(btn.dataset.mode));
 for(const btn of document.querySelectorAll('#scales button'))btn.addEventListener('click',()=>{$('scale').value=btn.dataset.scale;invalidateContours();schedule();});
 $('findPlace').addEventListener('click',searchPlace);
 $('searchText').addEventListener('keydown',e=>{if(e.key==='Enter')searchPlace();});
 $('resetCenter').addEventListener('click',()=>{$('east').value=2693000;$('north').value=1231000;invalidateContours();schedule();});
-$('zoomIn').addEventListener('click',()=>{$('scale').value=Math.max((mode==='karte'||mode==='grau')?10000:100,Math.round(cfg().scale/1.5/100)*100);invalidateContours();schedule();});
-$('zoomOut').addEventListener('click',()=>{$('scale').value=Math.min((mode==='karte'||mode==='grau')?1000000:2500000,Math.round(cfg().scale*1.5/100)*100);invalidateContours();schedule();});
+$('zoomIn').addEventListener('click',()=>{$('scale').value=Math.max(100,Math.round(cfg().scale/1.5/100)*100);invalidateContours();schedule();});
+$('zoomOut').addEventListener('click',()=>{$('scale').value=Math.min(2500000,Math.round(cfg().scale*1.5/100)*100);invalidateContours();schedule();});
 $('makeContours').addEventListener('click',()=>runTask(prepareContours));
 $('pdfButton').addEventListener('click',downloadPdf);
 $('contourBooklet').addEventListener('change',updateContourPdfLabel);
@@ -602,6 +643,7 @@ canvas.addEventListener('pointermove',e=>{
   invalidateContours();schedule(false);
 });
 for(const event of ['pointerup','pointercancel'])canvas.addEventListener(event,()=>drag=null);
-canvas.addEventListener('wheel',e=>{e.preventDefault();$('scale').value=Math.max((mode==='karte'||mode==='grau')?10000:100,Math.min((mode==='karte'||mode==='grau')?1000000:2500000,Math.round(cfg().scale*(e.deltaY>0?1.18:1/1.18)/100)*100));invalidateContours();schedule();},{passive:false});
+canvas.addEventListener('wheel',e=>{e.preventDefault();$('scale').value=Math.max(100,Math.min(2500000,Math.round(cfg().scale*(e.deltaY>0?1.18:1/1.18)/100)*100));invalidateContours();schedule();},{passive:false});
 window.addEventListener('resize',()=>schedule());
+syncPaperFields();
 schedule(false);

@@ -8,3 +8,5 @@
 
 /* Optionale Büchlein-Ausgabe im Höhenlinienmodus */
 .contour-book-option{margin-top:18px!important;color:#33465f;font-weight:650;align-items:flex-start}.contour-book-option input{margin-top:2px}
+
+.inline-hint{align-self:end;font-size:11.5px;line-height:1.55;color:#8996a7;padding-bottom:2px}
