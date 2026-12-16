@@ -257,3 +257,14 @@ Neben DIN A5 bis A0 steht in der Papierauswahl neu **Benutzerdefiniert** zur Ver
 - Für Beispiel LK25 / Druck 1:5’000 bleiben Karte, Signaturen und Beschriftungen der LK25 erhalten; sie werden gegenüber dem Original fünfmal so gross. Originalquellen gewinnen dabei keine zusätzlichen Details.
 - Beide Druckwege (WMS und Original-COG) sowie die Vorschau verwenden die gleiche gewählte Kartenserie; Massstab und LV95-Umrechnung bleiben davon unabhängig.
 - Luftbilder, Reliefhöhenlinien, Kartonbüchlein und Gebietsmasken bleiben unverändert.
+
+
+## Version 3.8 – Kartenvorschau und gesperrter Bearbeitungsmodus
+
+- Die Kartenvorschau nutzt die verfügbare Bildschirmhöhe. Die Seitenleiste ist separat scrollbar.
+- Alle Menüs sind einzeln einklappbar (Accordion); geschlossene Menüs verändern keine gespeicherten Einstellungen.
+- Im Toolbar kann der Kartenausschnitt gesperrt/entsperrt werden. Der Spielfelder-Editor aktiviert die Sperre automatisch.
+- Mausrad, +/− und 100 % steuern ausschliesslich den visuellen Ansichtszoom. LV95-Zentrum, Massstab, Papierformat und PDF bleiben unverändert.
+- Im gesperrten Modus verschiebt „Karte bewegen“ nur die Bildschirmansicht. Die geografische Position bleibt fix.
+- Zeichenwerkzeuge lesen dank browserseitiger Transformation weiterhin korrekte LV95-Koordinaten.
+- Zum Ändern des geografischen Kartenausschnitts zuerst „Karte gesperrt“ anklicken, dann Menü „Kartenausschnitt“ öffnen.

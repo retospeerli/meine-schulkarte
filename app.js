@@ -1,22 +1,65 @@
-import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.7';
-import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.7';
-import {computeContours,svgForContours} from './contours.mjs?v=3.7';
-import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.7';
-import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.7';
-import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.7';
-import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.7';
+import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.8';
+import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.8';
+import {computeContours,svgForContours} from './contours.mjs?v=3.8';
+import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.8';
+import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.8';
+import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.8';
+import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.8';
 import {wmsGetMapUrl,printedBlockBounds} from './mapservice.mjs?v=3.3';
-import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.7';
-import {ContourBookletPdf} from './contourbook.mjs?v=3.7';
-import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming,maskIncompleteCanvas,maskIncompletePdf,maskIncompleteStreaming,pointInFullGrid} from './grid.mjs?v=3.7';
-import {calculateRoute} from './routing.mjs?v=3.7';
-import {SPIELFARBEN,TRANSPORT,safeDrawing,drawingCount,drawingLength,drawGameDrawingCanvas,drawGameDrawingPdf,drawGameDrawingStreaming,findDrawingAt,drawingGridSvg} from './spiel.mjs?v=3.7';
+import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.8';
+import {ContourBookletPdf} from './contourbook.mjs?v=3.8';
+import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming,maskIncompleteCanvas,maskIncompletePdf,maskIncompleteStreaming,pointInFullGrid} from './grid.mjs?v=3.8';
+import {calculateRoute} from './routing.mjs?v=3.8';
+import {SPIELFARBEN,TRANSPORT,safeDrawing,drawingCount,drawingLength,drawGameDrawingCanvas,drawGameDrawingPdf,drawGameDrawingStreaming,findDrawingAt,drawingGridSvg} from './spiel.mjs?v=3.8';
 
 const $=id=>document.getElementById(id);
 const sheet=$('sheet'),canvas=$('preview'),ctx=canvas.getContext('2d');
 const inputs=['paper','orientation','customWidth','customHeight','east','north','scale','mapStyle','margin','dpi','interval','sampling','stroke','majorEvery','gameGridStep'];
 const cache=new Map(),mapPreviewCache=new Map();let mode='karte',contourResult=null,contourLayout=null,aborter=null,renderTimer=null,working=false,selectedRegion=null;
 const MASK_LIGHTEN_ALPHA=.26;
+// Display-only viewport; it must never alter the LV95 export layout or paper scale.
+let geographyLocked=false;
+const view={zoom:1,x:0,y:0};
+function setGeographyLock(locked){
+  geographyLocked=Boolean(locked);
+  const b=$('lockMap');b.setAttribute('aria-pressed',String(geographyLocked));
+  b.textContent=geographyLocked?'Karte gesperrt':'Karte sperren';
+  for(const panel of document.querySelectorAll('.settings-panel')){
+    const title=panel.querySelector('summary h2')?.textContent||'';
+    if(!/Kartentyp|Kartenausschnitt|Gebiet farbig|Format und Massstab/.test(title))continue;
+    for(const control of panel.querySelectorAll('input,select,button')){
+      control.disabled=geographyLocked;
+    }
+  }
+  updateViewStatus();
+}
+function updateViewStatus(){
+  const v=$('viewState');if(!v)return;
+  v.textContent=`${geographyLocked?'Kartenausschnitt und Druckmassstab gesperrt':'Kartenausschnitt bearbeitbar'} · Bildschirmansicht ${Math.round(view.zoom*100)} %`; 
+}
+function clampView(){
+  const cw=sheet.clientWidth,ch=sheet.clientHeight;
+  const minX=Math.min(0,cw*(1-view.zoom));
+  const minY=Math.min(0,ch*(1-view.zoom));
+  view.x=Math.max(minX,Math.min(0,view.x));
+  view.y=Math.max(minY,Math.min(0,view.y));
+}
+function applyView(){
+  clampView();canvas.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.zoom})`;
+  updateViewStatus();
+}
+function visualZoom(factor,clientX=null,clientY=null){
+  const old=view.zoom, next=Math.max(1,Math.min(12,old*factor));
+  const rect=sheet.getBoundingClientRect();
+  const ax=clientX===null?rect.width/2:clientX-rect.left;
+  const ay=clientY===null?rect.height/2:clientY-rect.top;
+  view.x=ax-(ax-view.x)*next/old;
+  view.y=ay-(ay-view.y)*next/old;
+  view.zoom=next;applyView();
+  schedule(false); // Request a finer WMS/WMTS preview at higher visual magnification.
+}
+function resetVisualView(){view.zoom=1;view.x=0;view.y=0;applyView();schedule(false);}
+
 const abortErr=()=>new DOMException('Abgebrochen','AbortError');
 let drawing={routes:[],circles:[]};
 let drawTool='move',drawColor='rot',activeRouteId=null,pendingStart=null,routeAbort=null,routeBusy=false;
@@ -45,6 +88,7 @@ function commitDrawing(){saveDrawingState();refreshDrawingItems();schedule(false
 function activateDrawTool(tool){
   if(!['move','route','circle','erase'].includes(tool))return;
   endRouteEditing();drawTool=tool;
+  if(tool!=='move')setGeographyLock(true);
   sheet.classList.remove('tool-route','tool-circle','tool-erase');if(tool!=='move')sheet.classList.add('tool-'+tool);
   document.querySelectorAll('[data-drawtool]').forEach(button=>button.classList.toggle('active',button.dataset.drawtool===tool));
   const hints={move:'Karte ziehen oder zoomen. Bereits gezeichnete Wege und Spielfiguren bleiben erhalten.',
@@ -73,7 +117,7 @@ async function routeClick(clicked){
   finally{routeBusy=false;routeAbort=null;schedule(false);}
 }
 function drawingClick(event){
-  if(working||drawTool==='move'||routeBusy)return;
+  if(working||drawTool==='move'||routeBusy||event.shiftKey||event.button===1)return;
   const rect=canvas.getBoundingClientRect(),l=layout(cfg());
   const x=(event.clientX-rect.left)/rect.width*l.w,y=(event.clientY-rect.top)/rect.height*l.h;
   if(x<l.margin||x>l.margin+l.innerW||y<l.margin||y>l.margin+l.innerH)return;
@@ -161,8 +205,10 @@ function resizeSheet(l){
   const k=Math.min(maxW/l.w,maxH/l.h),cw=Math.round(l.w*k),ch=Math.round(l.h*k);
   sheet.style.width=cw+'px';sheet.style.height=ch+'px';
   const dpr=Math.min(window.devicePixelRatio||1,2);
-  canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr);
+  const detail=Math.min(view.zoom,3);
+  canvas.width=Math.round(cw*dpr*detail);canvas.height=Math.round(ch*dpr*detail);
   ctx.setTransform(canvas.width/l.w,0,0,canvas.height/l.h,0,0);
+  applyView();
   return {cw,ch};
 }
 function renderFrame(l){
@@ -191,7 +237,7 @@ function drawContours(l,result){
 }
 function previewTileZoom(l){
   // Grid resolution needed for screen display (source pixels per CSS preview pixel).
-  const perCssPx=l.groundW/(l.innerW*sheet.clientWidth/l.w);
+  const perCssPx=l.groundW/(l.innerW*sheet.clientWidth/l.w*view.zoom);
   const z=resolutionZoom(perCssPx,mode);
   for(let i=z;i>=14;i--){if(RESOLUTIONS[i]!=null&&enumerateTiles(l.b,i).length<=125)return i;}
   return 14;
@@ -778,6 +824,15 @@ document.addEventListener('keydown',event=>{
   if(drawTool!=='move'){event.preventDefault();activateDrawTool('move');drawingDescription('Zeichnen mit Esc beendet. Bereits gezeichnete Etappen bleiben erhalten.');}
 });
 refreshDrawingItems();
+// Accordion: only one menu open. Closing a panel keeps its current committed values.
+for(const panel of document.querySelectorAll('.settings-panel')){
+  panel.addEventListener('toggle',()=>{
+    if(!panel.open)return;
+    for(const other of document.querySelectorAll('.settings-panel'))if(other!==panel&&other.open)other.open=false;
+    if(panel.id==='spielSection')setGeographyLock(true);
+  });
+}
+$('lockMap').addEventListener('click',()=>setGeographyLock(!geographyLocked));
 for(const id of inputs){
   $(id).addEventListener('change',()=>{
     if(id==='paper')syncPaperFields();
@@ -792,9 +847,13 @@ for(const btn of document.querySelectorAll('.mode'))btn.addEventListener('click'
 for(const btn of document.querySelectorAll('#scales button'))btn.addEventListener('click',()=>{$('scale').value=btn.dataset.scale;invalidateContours();schedule();});
 $('findPlace').addEventListener('click',searchPlace);
 $('searchText').addEventListener('keydown',e=>{if(e.key==='Enter')searchPlace();});
-$('resetCenter').addEventListener('click',()=>{$('east').value=2693000;$('north').value=1231000;invalidateContours();schedule();});
-$('zoomIn').addEventListener('click',()=>{$('scale').value=Math.max(100,Math.round(cfg().scale/1.5/100)*100);invalidateContours();schedule();});
-$('zoomOut').addEventListener('click',()=>{$('scale').value=Math.min(2500000,Math.round(cfg().scale*1.5/100)*100);invalidateContours();schedule();});
+$('resetGeography').addEventListener('click',()=>{
+  if(geographyLocked){status('Karte zuerst entsperren, um das Kartenzentrum zu ändern.');return;}
+  $('east').value=2693000;$('north').value=1231000;invalidateContours();resetVisualView();schedule();
+});
+$('resetCenter').addEventListener('click',resetVisualView);
+$('zoomIn').addEventListener('click',()=>visualZoom(1.35));
+$('zoomOut').addEventListener('click',()=>visualZoom(1/1.35));
 $('makeContours').addEventListener('click',()=>runTask(prepareContours));
 $('pdfButton').addEventListener('click',downloadPdf);
 $('contourBooklet').addEventListener('change',updateContourPdfLabel);
@@ -802,18 +861,35 @@ $('svgAll').addEventListener('click',downloadSvg);
 $('zipLevels').addEventListener('click',downloadStageZip);
 $('cancel').addEventListener('click',()=>aborter?.abort());
 $('heightFiles').addEventListener('change',()=>{invalidateContours();status(`${$('heightFiles').files.length} lokale GeoTIFF-Datei(en) ausgewählt.`);schedule();});
-let drag=null;
-canvas.addEventListener('pointerdown',e=>{if(working||drawTool!=='move')return;drag={x:e.clientX,y:e.clientY,e:cfg().e,n:cfg().n};canvas.setPointerCapture(e.pointerId);});
-canvas.addEventListener('click',drawingClick);
+let drag=null,suppressDrawingClick=false;
+canvas.addEventListener('pointerdown',e=>{
+  if(working||(drawTool!=='move'&&!e.shiftKey&&e.button!==1))return;
+  drag={x:e.clientX,y:e.clientY,e:cfg().e,n:cfg().n,vx:view.x,vy:view.y,moved:false};
+  suppressDrawingClick=false;
+  if(e.button===1)e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('click',e=>{
+  if(suppressDrawingClick){suppressDrawingClick=false;return;}
+  drawingClick(e);
+});
 canvas.addEventListener('pointermove',e=>{
   if(!drag)return;
-  const l=layout(cfg());const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
-  const metersPerPx=l.w*l.scale/(1000*Math.max(1,canvas.clientWidth));
-  $('east').value=Math.round(drag.e-dx*metersPerPx);$('north').value=Math.round(drag.n+dy*metersPerPx);
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(Math.abs(dx)+Math.abs(dy)>3){drag.moved=true;suppressDrawingClick=true;}
+  if(geographyLocked||e.shiftKey||e.buttons===4){
+    view.x=drag.vx+dx;view.y=drag.vy+dy;applyView();return;
+  }
+  const l=layout(cfg());const metersPerPx=l.w*l.scale/(1000*Math.max(1,canvas.clientWidth));
+  $('east').value=Math.round(drag.e-dx*metersPerPx/view.zoom);
+  $('north').value=Math.round(drag.n+dy*metersPerPx/view.zoom);
   invalidateContours();schedule(false);
 });
-for(const event of ['pointerup','pointercancel'])canvas.addEventListener(event,()=>drag=null);
-canvas.addEventListener('wheel',e=>{e.preventDefault();$('scale').value=Math.max(100,Math.min(2500000,Math.round(cfg().scale*(e.deltaY>0?1.18:1/1.18)/100)*100));invalidateContours();schedule();},{passive:false});
+for(const event of ['pointerup','pointercancel'])canvas.addEventListener(event,()=>{drag=null;});
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  visualZoom(e.deltaY>0?1/1.18:1.18,e.clientX,e.clientY);
+},{passive:false});
 window.addEventListener('resize',()=>schedule());
 syncPaperFields();
 $('gameGridFullCells').disabled=!$('gameGridEnabled').checked;
