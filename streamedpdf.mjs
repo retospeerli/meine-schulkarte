@@ -60,6 +60,34 @@ export class IncrementalA0Pdf {
     this.commands.push(`BT /F1 ${num(sizePt)} Tf ${num(r/255)} ${num(g/255)} ${num(b/255)} rg 1 0 0 1 ${num(tx)} ${num(yPt)} Tm (${safe}) Tj ET\n`);
   }
 
+  async drawPolylineMm(points,{rgb=[255,0,0],widthMm=1,clip=null}={}){
+    if(this.closed||this.done)throw new Error('PDF bereits geschlossen.');
+    if(!Array.isArray(points)||points.length<2)return;
+    const [r,g,b]=rgb;
+    let command=`q ${num(mmToPt(widthMm))} w 1 J 1 j ${num(r/255)} ${num(g/255)} ${num(b/255)} RG `;
+    if(clip){const x=mmToPt(clip.margin),y=this.h-mmToPt(clip.margin+clip.innerH);
+      command+=`${num(x)} ${num(y)} ${num(mmToPt(clip.innerW))} ${num(mmToPt(clip.innerH))} re W n `;}
+    for(let i=0;i<points.length;i++){
+      const [xMm,yMm]=points[i],x=mmToPt(xMm),y=this.h-mmToPt(yMm);
+      if(!Number.isFinite(x)||!Number.isFinite(y))throw new Error('Ungültiger Linienpunkt.');
+      command+=`${num(x)} ${num(y)} ${i?'l':'m'} `;
+    }
+    this.commands.push(command+'S Q\n');
+  }
+  async drawCircleMm(xMm,yMm,radiusMm,{outlineRgb=[20,20,20],fillRgb=[255,255,255],widthMm=.7,clip=null}={}){
+    if(this.closed||this.done)throw new Error('PDF bereits geschlossen.');
+    const x=mmToPt(xMm),y=this.h-mmToPt(yMm),r=mmToPt(radiusMm),k=0.5522847498307936*r;
+    if(![x,y,r].every(Number.isFinite)||r<=0)throw new Error('Ungültige Spielfigur.');
+    const [rr,rg,rb]=outlineRgb,[fr,fg,fb]=fillRgb;
+    let cmd=`q ${num(mmToPt(widthMm))} w ${num(rr/255)} ${num(rg/255)} ${num(rb/255)} RG ${num(fr/255)} ${num(fg/255)} ${num(fb/255)} rg `;
+    if(clip){const cx=mmToPt(clip.margin),cy=this.h-mmToPt(clip.margin+clip.innerH);
+      cmd+=`${num(cx)} ${num(cy)} ${num(mmToPt(clip.innerW))} ${num(mmToPt(clip.innerH))} re W n `;}
+    cmd+=`${num(x+r)} ${num(y)} m ${num(x+r)} ${num(y+k)} ${num(x+k)} ${num(y+r)} ${num(x)} ${num(y+r)} c `;
+    cmd+=`${num(x-k)} ${num(y+r)} ${num(x-r)} ${num(y+k)} ${num(x-r)} ${num(y)} c `;
+    cmd+=`${num(x-r)} ${num(y-k)} ${num(x-k)} ${num(y-r)} ${num(x)} ${num(y-r)} c `;
+    cmd+=`${num(x+k)} ${num(y-r)} ${num(x+r)} ${num(y-k)} ${num(x+r)} ${num(y)} c B Q\n`;
+    this.commands.push(cmd);
+  }
   async imageCanvas(canvas,box,{quality=.97}={}){
     if(typeof canvas?.toBlob!=='function')throw new Error('Browser unterstützt den JPEG-Export nicht.');
     const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('JPEG-Konvertierung fehlgeschlagen.')),'image/jpeg',quality));

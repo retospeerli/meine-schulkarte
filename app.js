@@ -1,14 +1,16 @@
-import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.5';
-import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.5';
-import {computeContours,svgForContours} from './contours.mjs?v=3.5';
-import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.5';
-import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.5';
-import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.5';
-import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.5';
+import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.6';
+import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.6';
+import {computeContours,svgForContours} from './contours.mjs?v=3.6';
+import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.6';
+import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.6';
+import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.6';
+import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.6';
 import {wmsGetMapUrl,printedBlockBounds} from './mapservice.mjs?v=3.3';
-import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.5';
-import {ContourBookletPdf} from './contourbook.mjs?v=3.5';
-import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming} from './grid.mjs?v=3.5';
+import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.6';
+import {ContourBookletPdf} from './contourbook.mjs?v=3.6';
+import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming} from './grid.mjs?v=3.6';
+import {calculateRoute} from './routing.mjs?v=3.6';
+import {SPIELFARBEN,TRANSPORT,safeDrawing,drawingCount,drawingLength,drawGameDrawingCanvas,drawGameDrawingPdf,drawGameDrawingStreaming,findDrawingAt,drawingGridSvg} from './spiel.mjs?v=3.6';
 
 const $=id=>document.getElementById(id);
 const sheet=$('sheet'),canvas=$('preview'),ctx=canvas.getContext('2d');
@@ -16,6 +18,88 @@ const inputs=['paper','orientation','customWidth','customHeight','east','north',
 const cache=new Map(),mapPreviewCache=new Map();let mode='karte',contourResult=null,contourLayout=null,aborter=null,renderTimer=null,working=false,selectedRegion=null;
 const MASK_LIGHTEN_ALPHA=.26;
 const abortErr=()=>new DOMException('Abgebrochen','AbortError');
+let drawing={routes:[],circles:[]};
+let drawTool='move',drawColor='rot',activeRouteId=null,pendingStart=null,routeAbort=null,routeBusy=false;
+const drawingHistory=[];
+try{const loaded=localStorage.getItem('ch-kartengenerator-spielfeld-v3.6');if(loaded)drawing=safeDrawing(JSON.parse(loaded));}catch{}
+const drawId=()=>globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2,9)}`;
+function saveDrawingState(){try{localStorage.setItem('ch-kartengenerator-spielfeld-v3.6',JSON.stringify(drawing));}catch{}}
+function rememberDrawing(){drawingHistory.push(JSON.stringify(drawing));if(drawingHistory.length>45)drawingHistory.shift();}
+function endRouteEditing(){routeAbort?.abort();routeAbort=null;routeBusy=false;pendingStart=null;activeRouteId=null;}
+function drawingDescription(message){$('drawingStatus').textContent=message;}
+function refreshDrawingItems(){
+  const panel=$('drawingItems');panel.replaceChildren();
+  for(const [idx,route] of drawing.routes.entries()){
+    const item=document.createElement('div');item.className='drawing-item';
+    const label=document.createElement('span');const distance=route.legs.reduce((a,l)=>a+(Number(l.distance)||0),0);
+    label.textContent=`${idx+1}. ${TRANSPORT[route.mode]} · ${route.legs.length} Etappe(n) · ${(distance/1000).toFixed(2)} km`;
+    const btn=document.createElement('button');btn.type='button';btn.textContent='Löschen';
+    btn.addEventListener('click',()=>{if(routeBusy)return;rememberDrawing();drawing.routes=drawing.routes.filter(r=>r.id!==route.id);if(activeRouteId===route.id)endRouteEditing();commitDrawing();drawingDescription('Gesamte Route gelöscht.');});
+    item.append(label,btn);panel.append(item);
+  }
+  if(drawing.circles.length){const item=document.createElement('div');item.className='drawing-item';item.textContent=`${drawing.circles.length} Spielfigur(en) · jeweils Ø 12 mm`;panel.append(item);}
+  $('drawingUndo').disabled=!drawingHistory.length&&!pendingStart;
+  $('drawingClear').disabled=!drawingCount(drawing);
+}
+function commitDrawing(){saveDrawingState();refreshDrawingItems();schedule(false);}
+function activateDrawTool(tool){
+  if(!['move','route','circle','erase'].includes(tool))return;
+  endRouteEditing();drawTool=tool;
+  sheet.classList.remove('tool-route','tool-circle','tool-erase');if(tool!=='move')sheet.classList.add('tool-'+tool);
+  document.querySelectorAll('[data-drawtool]').forEach(button=>button.classList.toggle('active',button.dataset.drawtool===tool));
+  const hints={move:'Karte ziehen oder zoomen. Bereits gezeichnete Wege und Spielfiguren bleiben erhalten.',
+    route:'Startpunkt auf der Karte anklicken, danach Zwischenziele für weitere Etappen. Esc beendet die Route.',
+    circle:'Auf die Karte klicken, um eine weisse Spielfigur mit schwarzem Rand und Ø 12 mm zu setzen.',
+    erase:'Auf eine Linie klicken: Alle Etappen dieser Route werden gelöscht. Spielfiguren lassen sich ebenfalls löschen.'};
+  drawingDescription(hints[tool]);schedule(false);
+}
+async function routeClick(clicked){
+  if(routeBusy)return;
+  if(!pendingStart){pendingStart=clicked;drawingDescription('Startpunkt gesetzt. Nächstes Ziel anklicken – die kürzeste erlaubte Strecke wird berechnet.');schedule(false);return;}
+  if(Math.hypot(clicked.e-pendingStart.e,clicked.n-pendingStart.n)<3){drawingDescription('Start und Ziel liegen zu nahe beieinander.');return;}
+  const from=pendingStart,transport=$('transportMode').value;
+  routeBusy=true;routeAbort=new AbortController();const signal=routeAbort.signal;
+  drawingDescription(`Suche ${TRANSPORT[transport]}-Verbindung im Streckennetz …`);
+  try{
+    const leg=await calculateRoute(from,clicked,transport,{signal});
+    if(signal.aborted||drawTool!=='route'||$('transportMode').value!==transport)return;
+    rememberDrawing();
+    let group=drawing.routes.find(r=>r.id===activeRouteId);
+    if(!group){group={id:drawId(),mode:transport,color:drawColor,legs:[]};drawing.routes.push(group);activeRouteId=group.id;}
+    group.legs.push(leg);pendingStart=clicked;
+    commitDrawing();
+    drawingDescription(`Etappe ${group.legs.length} fertig · ${(leg.distance/1000).toFixed(2)} km · ${leg.source}. Weiteres Ziel anklicken oder Esc zum Beenden.`);
+  }catch(err){if(err.name!=='AbortError'){drawingDescription(`Keine Route gezeichnet: ${errorText(err)} Bitte einen anderen Zielpunkt wählen.`);status('Routing: '+errorText(err),'error');}}
+  finally{routeBusy=false;routeAbort=null;schedule(false);}
+}
+function drawingClick(event){
+  if(working||drawTool==='move'||routeBusy)return;
+  const rect=canvas.getBoundingClientRect(),l=layout(cfg());
+  const x=(event.clientX-rect.left)/rect.width*l.w,y=(event.clientY-rect.top)/rect.height*l.h;
+  if(x<l.margin||x>l.margin+l.innerW||y<l.margin||y>l.margin+l.innerH)return;
+  const pt={e:l.b.minE+(x-l.margin)*l.scale/1000,n:l.b.maxN-(y-l.margin)*l.scale/1000};
+  if(drawTool==='route'){void routeClick(pt);return;}
+  if(drawTool==='circle'){
+    rememberDrawing();drawing.circles.push({id:drawId(),...pt});commitDrawing();drawingDescription(`Spielfigur gesetzt (Ø 12 mm). Insgesamt ${drawing.circles.length}.`);return;
+  }
+  if(drawTool==='erase'){
+    const found=findDrawingAt(l,drawing,pt.e,pt.n);
+    if(!found){drawingDescription('Keine Route oder Spielfigur an dieser Position gefunden.');return;}
+    rememberDrawing();
+    if(found.type==='route'){const [removed]=drawing.routes.splice(found.index,1);if(activeRouteId===removed.id)endRouteEditing();drawingDescription('Route mit sämtlichen Etappen entfernt.');}
+    else{drawing.circles.splice(found.index,1);drawingDescription('Spielfigur entfernt.');}
+    commitDrawing();
+  }
+}
+function overlayPdf(pdf,l){
+  const grid=currentGameGrid(l);if(grid)drawGameGridPdf(pdf,l,grid);
+  drawGameDrawingPdf(pdf,l,drawing);
+}
+async function overlayStream(pdf,l){
+  const grid=currentGameGrid(l);if(grid)await drawGameGridStreaming(pdf,l,grid);
+  await drawGameDrawingStreaming(pdf,l,drawing);
+  if(drawing.routes.length)await pdf.drawTextMm('(c) OpenStreetMap-Mitwirkende',5,l.h-2.1,{sizePt:7,rgb:[45,61,84]});
+}
 
 function cfg(){return {
   source:mode==='kontur'?'grau':mode,
@@ -220,6 +304,8 @@ function draw(){
   finishFrame(l);
   const gameGrid=currentGameGrid(l);
   if(gameGrid)drawGameGridCanvas(ctx,l,gameGrid);
+  drawGameDrawingCanvas(ctx,l,drawing,{pending:drawTool==='route'?pendingStart:null});
+  document.querySelector('.map-credit').textContent=drawing.routes.length?'© swisstopo · Routing: © OpenStreetMap-Mitwirkende':'© swisstopo';
   const n=mode==='kontur'?'Höhenlinien – swissALTI³D':SOURCES[mode].label;
   $('extentText').textContent=`${(l.groundW/1000).toFixed(2)} × ${(l.groundH/1000).toFixed(2)} km Gelände`;
   $('detailText').textContent=`Zentrum: ${format(l.e)} / ${format(l.n)} · ${n}`;
@@ -271,7 +357,7 @@ function freshPdf(l){
   return pdf;
 }
 function addAttribution(pdf,l){
-  const txt=`© swisstopo  ·  1:${format(l.scale)}`;
+  const txt=drawing.routes.length?`© swisstopo · © OpenStreetMap-Mitwirkende · 1:${format(l.scale)}`:`© swisstopo · 1:${format(l.scale)}`;
   pdf.setFont('helvetica','normal');pdf.setFontSize(7);
   const tw=pdf.getTextWidth(txt);const x=l.w-2-tw;
   pdf.setFillColor(255,255,255);pdf.rect(x-1.5,l.h-5.5,tw+3,4.6,'F');
@@ -330,7 +416,7 @@ async function pdfWmsMap(l,signal){
       }
   }
   pdf.restoreGraphicsState();
-  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  overlayPdf(pdf,l);
   addAttribution(pdf,l);
   return pdf;
 }
@@ -380,7 +466,7 @@ async function pdfMap(l,signal){
     await new Promise(ok=>setTimeout(ok,0));
   }
   pdf.restoreGraphicsState();
-  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  overlayPdf(pdf,l);
   addAttribution(pdf,l);
   return pdf;
 }
@@ -414,7 +500,7 @@ function pdfContour(l,result){
     }
   }
   pdf.restoreGraphicsState();
-  const gameGrid=currentGameGrid(l); if(gameGrid)drawGameGridPdf(pdf,l,gameGrid);
+  overlayPdf(pdf,l);
   addAttribution(pdf,l);return pdf;
 }
 async function runTask(fn){
@@ -468,7 +554,7 @@ async function downloadPdf(){
           await streamed.start();
           const {nativeDpi}=await createOriginalRasterPdf(l,mode,selectedRegion,[...$('mapFiles').files],{
             signal,onProgress:s=>status(s),streamPdf:streamed,
-            drawStreamOverlay:(pdf,layout)=>drawGameGridStreaming(pdf,layout,currentGameGrid(layout))
+            drawStreamOverlay:overlayStream
           });
           if(signal.aborted)throw abortErr();
           const info=await streamed.finish();
@@ -480,8 +566,8 @@ async function downloadPdf(){
       if($('exportSource').value==='original'){
         const {pdf,nativeDpi}=await createOriginalRasterPdf(l,mode,selectedRegion,[...$('mapFiles').files],{
           signal,onProgress:s=>status(s),freshPdf,addAttribution,
-          drawPdfOverlay:(pdf,layout)=>{ const gameGrid=currentGameGrid(layout); if(gameGrid)drawGameGridPdf(pdf,layout,gameGrid); },
-          drawStreamOverlay:(pdf,layout)=>drawGameGridStreaming(pdf,layout,currentGameGrid(layout))
+          drawPdfOverlay:overlayPdf,
+          drawStreamOverlay:overlayStream
         });
         if(signal.aborted)throw abortErr();
         pdf.save('Original_'+l.dpi+'dpi_'+fileStem()+'.pdf');
@@ -502,7 +588,9 @@ function ensureContours(){
 function downloadSvg(){
   try{
     const {result,l}=ensureContours();const stroke=Number($('stroke').value),majorEvery=Number($('majorEvery').value);
-    saveBlob(svgForContours(result,l,{stroke,majorEvery}),'Hoehenlinien_'+fileStem()+'.svg','image/svg+xml;charset=utf-8');
+    const baseSvg=svgForContours(result,l,{stroke,majorEvery});
+    const withDrawings=baseSvg.replace('</svg>',drawingGridSvg(l,drawing,currentGameGrid(l))+'\n</svg>');
+    saveBlob(withDrawings,'Hoehenlinien_'+fileStem()+'.svg','image/svg+xml;charset=utf-8');
     status('SVG-Gesamtkarte erstellt (echte Vektorkonturen).','success');
   }catch(e){status(errorText(e),'error');}
 }
@@ -609,6 +697,45 @@ $('mapFiles').addEventListener('change',()=>{
   schedule();
 });
 
+for(const button of document.querySelectorAll('[data-drawtool]'))button.addEventListener('click',()=>activateDrawTool(button.dataset.drawtool));
+for(const button of document.querySelectorAll('#drawingColors button'))button.addEventListener('click',()=>{
+  if(drawColor!==button.dataset.color){drawColor=button.dataset.color;if(drawTool==='route')endRouteEditing();}
+  document.querySelectorAll('#drawingColors button').forEach(b=>b.classList.toggle('chosen',b===button));
+  drawingDescription(`Linienfarbe: ${button.title}. ${drawTool==='route'?'Neue Route beginnt mit dem nächsten Klick.':''}`);
+  schedule(false);
+});
+$('transportMode').addEventListener('change',()=>{endRouteEditing();drawingDescription(`Verkehrsmittel: ${TRANSPORT[$('transportMode').value]}. Startpunkt anklicken.`);schedule(false);});
+$('drawingUndo').addEventListener('click',()=>{
+  if(routeBusy)return;
+  if(pendingStart&&!activeRouteId){endRouteEditing();drawingDescription('Unfertiger Startpunkt aufgehoben.');schedule(false);refreshDrawingItems();return;}
+  if(!drawingHistory.length)return;
+  drawing=safeDrawing(JSON.parse(drawingHistory.pop()));endRouteEditing();commitDrawing();drawingDescription('Letzte Änderung rückgängig gemacht.');
+});
+$('drawingClear').addEventListener('click',()=>{
+  if(routeBusy||!drawingCount(drawing))return;
+  if(!confirm(`Alle ${drawing.routes.length} Route(n) und ${drawing.circles.length} Spielfigur(en) löschen?`))return;
+  rememberDrawing();endRouteEditing();drawing={routes:[],circles:[]};commitDrawing();drawingDescription('Spielfeld vollständig gelöscht.');
+});
+$('drawingExport').addEventListener('click',()=>{
+  const data={format:'Schweizer Kartengenerator Spielfeld',version:1,coordinateSystem:'EPSG:2056',...drawing};
+  saveBlob(JSON.stringify(data,null,2),'Spielfeld_CH_LV95.json','application/json');
+  drawingDescription('Spielfeld als JSON gespeichert – Wege und Spielfiguren sind wieder ladbar.');
+});
+$('drawingImport').addEventListener('change',async()=>{
+  const file=$('drawingImport').files?.[0];if(!file)return;
+  try{
+    if(file.size>10000000)throw new Error('JSON-Datei ist zu gross.');
+    const json=JSON.parse(await file.text());
+    if(json.coordinateSystem!=='EPSG:2056')throw new Error('Die Datei ist nicht im Schweizer LV95-Koordinatensystem.');
+    const next=safeDrawing(json);rememberDrawing();endRouteEditing();drawing=next;commitDrawing();drawingDescription(`${next.routes.length} Routen und ${next.circles.length} Spielfiguren geladen.`);
+  }catch(err){status('Spielfeld konnte nicht geladen werden: '+errorText(err),'error');}
+  finally{$('drawingImport').value='';}
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  if(drawTool!=='move'){event.preventDefault();activateDrawTool('move');drawingDescription('Zeichnen mit Esc beendet. Bereits gezeichnete Etappen bleiben erhalten.');}
+});
+refreshDrawingItems();
 for(const id of inputs){
   $(id).addEventListener('change',()=>{
     if(id==='paper')syncPaperFields();
@@ -634,7 +761,8 @@ $('zipLevels').addEventListener('click',downloadStageZip);
 $('cancel').addEventListener('click',()=>aborter?.abort());
 $('heightFiles').addEventListener('change',()=>{invalidateContours();status(`${$('heightFiles').files.length} lokale GeoTIFF-Datei(en) ausgewählt.`);schedule();});
 let drag=null;
-canvas.addEventListener('pointerdown',e=>{if(working)return;drag={x:e.clientX,y:e.clientY,e:cfg().e,n:cfg().n};canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointerdown',e=>{if(working||drawTool!=='move')return;drag={x:e.clientX,y:e.clientY,e:cfg().e,n:cfg().n};canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('click',drawingClick);
 canvas.addEventListener('pointermove',e=>{
   if(!drag)return;
   const l=layout(cfg());const dx=e.clientX-drag.x,dy=e.clientY-drag.y;

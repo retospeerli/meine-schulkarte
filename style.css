@@ -10,3 +10,27 @@
 .contour-book-option{margin-top:18px!important;color:#33465f;font-weight:650;align-items:flex-start}.contour-book-option input{margin-top:2px}
 
 .inline-hint{align-self:end;font-size:11.5px;line-height:1.55;color:#8996a7;padding-bottom:2px}
+
+/* v3.6: Existing controls as collapsible, accessible accordion panels. */
+.settings-panel{border-bottom:1px solid #edf0f5;background:#fff}
+.settings-panel:last-child{border-bottom:none}
+.settings-panel summary{padding:19px 21px;list-style:none;cursor:pointer;display:flex;align-items:center;user-select:none}
+.settings-panel summary::-webkit-details-marker{display:none}
+.settings-panel summary h2{margin:0;flex:1}
+.settings-panel summary::after{content:'▾';font-size:15px;color:#72849e;transition:transform .15s ease}
+.settings-panel:not([open]) summary::after{transform:rotate(-90deg)}
+.settings-panel .settings-panel-body{padding:0 21px 20px}
+.tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.draw-tool{padding:10px 7px;border:1px solid #cfdae8;background:#fff;color:#39506b;border-radius:7px;font-weight:650;font-size:12px}
+.draw-tool.active{background:#1768b7;color:#fff;border-color:#1768b7}
+.color-palette{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px;margin-top:8px}
+.color-palette button{height:28px;border:2px solid #e1e5eb;background:var(--swatch);border-radius:6px}
+.color-palette button.chosen{border:3px solid #151e2a;box-shadow:0 0 0 2px #fff inset}
+.draw-status{min-height:46px;color:#455c78!important}
+.drawing-items{max-height:160px;overflow:auto;margin-top:8px;display:grid;gap:5px}
+.drawing-item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#f6f8fb;border-radius:6px;padding:5px 8px;font-size:11px;color:#47536c}
+.drawing-item button{font-size:11px;background:#fff;border:1px solid #cbd6e4;padding:4px 7px;border-radius:5px;color:#40506c}
+.compact-upload{margin-top:12px;padding:8px;font-weight:650;text-align:center}
+.compact-upload input{padding:4px 0;font-size:10px}
+.sheet.tool-route canvas,.sheet.tool-circle canvas,.sheet.tool-erase canvas{cursor:crosshair}
+.inline-hint{font-size:11.5px;line-height:1.55;color:#8996a7;align-self:center}
