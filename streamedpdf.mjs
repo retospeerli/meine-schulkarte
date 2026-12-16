@@ -60,6 +60,16 @@ export class IncrementalA0Pdf {
     this.commands.push(`BT /F1 ${num(sizePt)} Tf ${num(r/255)} ${num(g/255)} ${num(b/255)} rg 1 0 0 1 ${num(tx)} ${num(yPt)} Tm (${safe}) Tj ET\n`);
   }
 
+  /** White out partial game cells as vector rectangles, without changing map scale. */
+  async fillRectMm(xMm,yMm,widthMm,heightMm,{rgb=[255,255,255]}={}){
+    if(this.closed||this.done)throw new Error('PDF bereits geschlossen.');
+    if(![xMm,yMm,widthMm,heightMm].every(Number.isFinite)||widthMm<0||heightMm<0)
+      throw new Error('Ungültiger Rechteckbereich.');
+    if(widthMm===0||heightMm===0)return;
+    const [r,g,b]=rgb;
+    const x=mmToPt(xMm),y=this.h-mmToPt(yMm+heightMm),w=mmToPt(widthMm),h=mmToPt(heightMm);
+    this.commands.push(`q ${num(r/255)} ${num(g/255)} ${num(b/255)} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f Q\n`);
+  }
   async drawPolylineMm(points,{rgb=[255,0,0],widthMm=1,clip=null}={}){
     if(this.closed||this.done)throw new Error('PDF bereits geschlossen.');
     if(!Array.isArray(points)||points.length<2)return;

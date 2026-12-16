@@ -1,12 +1,23 @@
-# Schweizer Kartengenerator v3.6 – Spielfelder und Zeichnen
+# Schweizer Kartengenerator v3.7 – vollständige Spielfeldkacheln
 
-**Update des vollständigen v3.5-Projekts für GitHub Pages.** Alle bestehenden Einstellungen, Datenquellen, Druckmassstäbe, Kartentypen, Gemeinde-/Kantonsmasken, Höhenlinien, Büchlein und bisherigen Exporte bleiben im Projekt enthalten.
+**Update des vollständigen v3.6-Projekts für GitHub Pages.** Alle bestehenden Einstellungen, Datenquellen, Druckmassstäbe, Kartentypen, Gemeinde-/Kantonsmasken, Höhenlinien, Büchlein und bisherigen Exporte bleiben im Projekt enthalten.
+
+
+## Neu in v3.7: Angeschnittene Spielfeldkacheln entfernen
+
+- Unter **Koordinaten** die Checkbox **«Spielfeld: angeschnittene Randkacheln entfernen»** aktivieren. Das Buchstaben-Zahlen-Netz wird automatisch eingeschaltet.
+- Das Programm rundet die Koordinatengrenzen zum nächsten vollständigen Viereck des offiziellen **LV95-Rasters** nach innen. Alle Randbereiche mit angeschnittenen Rasterfeldern werden auf der Karte **weiss** ausgeblendet.
+- Beschriftung beginnt erneut mit **A / 1** am oberen linken vollständig sichtbaren Feld. Bei vielen Spalten folgen AA, AB usw.
+- Papierformat, gedruckter Massstab, Kartenlage, Linien- und Wegkoordinaten bleiben unverändert.
+- Funktion ist in **Kartenvorschau, WMS/WMTS- und Original-PDF, SWISSIMAGE-Streaming-PDF, Höhenlinien-Gesamt-PDF und Höhenlinien-Gesamt-SVG** enthalten. Im Graukarton-Büchlein und bei einzelnen Höhenstufen-Schnitt-SVGs wird das Spielfeld absichtlich nicht hinzugefügt.
+- Keine vollständige Kachel vorhanden: In der Vorschau erscheint eine Warnung. Der PDF-Export bricht mit einer verständlichen Meldung ab, statt eine leere oder falsche Karte zu exportieren.
+- Wird die Option deaktiviert, sind alle Randfelder wieder sichtbar.
 
 ## Installation
 
 1. ZIP entpacken, **den Inhalt des Projektordners** in das Stammverzeichnis des bestehenden GitHub-Pages-Repositorys hochladen und die bisherigen Dateien überschreiben.
 2. `.nojekyll`, sämtliche `.mjs`, `app.js`, `index.html`, `style.css` und die weiteren Dateien gemeinsam übernehmen.
-3. Nach der Veröffentlichung im Browser mit **Strg + F5** neu laden (App-Version 3.6).
+3. Nach der Veröffentlichung im Browser mit **Strg + F5** neu laden (App-Version 3.7).
 4. Die App arbeitet weiterhin browserbasiert ohne eigenen Server. Die Karten- und Routing-Anfragen erfordern Internet.
 
 ## Neu: einklappbare Einstellungsmodule

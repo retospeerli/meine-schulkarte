@@ -1,16 +1,16 @@
-import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.6';
-import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.6';
-import {computeContours,svgForContours} from './contours.mjs?v=3.6';
-import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.6';
-import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.6';
-import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.6';
-import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.6';
+import {PAPER,SOURCES,RESOLUTIONS,layout,tilePlan,resolutionZoom,tileSpan,enumerateTiles,tileUrl,toPaper} from './core.mjs?v=3.7';
+import {getHeightGrid,newHeightGrid,estimatedHeightTileCount} from './heights.mjs?v=3.7';
+import {computeContours,svgForContours} from './contours.mjs?v=3.7';
+import {choosePrintProduct,expectedNativeDpi,printPixels} from './printdata.mjs?v=3.7';
+import {cartographyForScale,cartographyDescription} from './cartography.mjs?v=3.7';
+import {CANTONS,searchRegions,getRegionGeometry,getAdjacentLakeGeometry,fitRegion,applyGeometryPath,highlightParts} from './regions.mjs?v=3.7';
+import {createOriginalRasterPdf,colourizeBlock} from './rasterexport.mjs?v=3.7';
 import {wmsGetMapUrl,printedBlockBounds} from './mapservice.mjs?v=3.3';
-import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.6';
-import {ContourBookletPdf} from './contourbook.mjs?v=3.6';
-import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming} from './grid.mjs?v=3.6';
-import {calculateRoute} from './routing.mjs?v=3.6';
-import {SPIELFARBEN,TRANSPORT,safeDrawing,drawingCount,drawingLength,drawGameDrawingCanvas,drawGameDrawingPdf,drawGameDrawingStreaming,findDrawingAt,drawingGridSvg} from './spiel.mjs?v=3.6';
+import {IncrementalA0Pdf,openLargePdfOutput} from './streamedpdf.mjs?v=3.7';
+import {ContourBookletPdf} from './contourbook.mjs?v=3.7';
+import {buildGameGrid,drawGameGridCanvas,drawGameGridPdf,drawGameGridStreaming,maskIncompleteCanvas,maskIncompletePdf,maskIncompleteStreaming,pointInFullGrid} from './grid.mjs?v=3.7';
+import {calculateRoute} from './routing.mjs?v=3.7';
+import {SPIELFARBEN,TRANSPORT,safeDrawing,drawingCount,drawingLength,drawGameDrawingCanvas,drawGameDrawingPdf,drawGameDrawingStreaming,findDrawingAt,drawingGridSvg} from './spiel.mjs?v=3.7';
 
 const $=id=>document.getElementById(id);
 const sheet=$('sheet'),canvas=$('preview'),ctx=canvas.getContext('2d');
@@ -78,6 +78,8 @@ function drawingClick(event){
   const x=(event.clientX-rect.left)/rect.width*l.w,y=(event.clientY-rect.top)/rect.height*l.h;
   if(x<l.margin||x>l.margin+l.innerW||y<l.margin||y>l.margin+l.innerH)return;
   const pt={e:l.b.minE+(x-l.margin)*l.scale/1000,n:l.b.maxN-(y-l.margin)*l.scale/1000};
+  const grid=currentGameGrid(l);
+  if(!pointInFullGrid(l,grid,pt.e,pt.n)){drawingDescription('Ausserhalb des Spielfelds: nur vollständige Kacheln können bearbeitet werden.');return;}
   if(drawTool==='route'){void routeClick(pt);return;}
   if(drawTool==='circle'){
     rememberDrawing();drawing.circles.push({id:drawId(),...pt});commitDrawing();drawingDescription(`Spielfigur gesetzt (Ø 12 mm). Insgesamt ${drawing.circles.length}.`);return;
@@ -92,12 +94,26 @@ function drawingClick(event){
   }
 }
 function overlayPdf(pdf,l){
-  const grid=currentGameGrid(l);if(grid)drawGameGridPdf(pdf,l,grid);
-  drawGameDrawingPdf(pdf,l,drawing);
+  const grid=currentGameGrid(l);
+  if(grid?.fullCellsOnly){
+    drawGameDrawingPdf(pdf,l,drawing);
+    maskIncompletePdf(pdf,l,grid);
+    drawGameGridPdf(pdf,l,grid);
+  }else{
+    if(grid)drawGameGridPdf(pdf,l,grid);
+    drawGameDrawingPdf(pdf,l,drawing);
+  }
 }
 async function overlayStream(pdf,l){
-  const grid=currentGameGrid(l);if(grid)await drawGameGridStreaming(pdf,l,grid);
-  await drawGameDrawingStreaming(pdf,l,drawing);
+  const grid=currentGameGrid(l);
+  if(grid?.fullCellsOnly){
+    await drawGameDrawingStreaming(pdf,l,drawing);
+    await maskIncompleteStreaming(pdf,l,grid);
+    await drawGameGridStreaming(pdf,l,grid);
+  }else{
+    if(grid)await drawGameGridStreaming(pdf,l,grid);
+    await drawGameDrawingStreaming(pdf,l,drawing);
+  }
   if(drawing.routes.length)await pdf.drawTextMm('(c) OpenStreetMap-Mitwirkende',5,l.h-2.1,{sizePt:7,rgb:[45,61,84]});
 }
 
@@ -113,7 +129,8 @@ function cfg(){return {
   mapStyle:$('mapStyle').value,
   margin:Number($('margin').value),dpi:Number($('dpi').value),
   gameGridEnabled:$('gameGridEnabled').checked,
-  gameGridStep:Number($('gameGridStep').value)
+  gameGridStep:Number($('gameGridStep').value),
+  gameGridFullCells:$('gameGridFullCells').checked
 };}
 function syncPaperFields(){
   const custom=$('paper').value==='Benutzerdefiniert';
@@ -157,7 +174,7 @@ function finishFrame(l){
   if(l.margin>0){ctx.strokeStyle='#d7dce5';ctx.lineWidth=.15;ctx.strokeRect(l.margin,l.margin,l.innerW,l.innerH);}
 }
 function currentGameGrid(l){
-  return buildGameGrid(l,cfg().gameGridEnabled,cfg().gameGridStep);
+  return buildGameGrid(l,cfg().gameGridEnabled,cfg().gameGridStep,cfg().gameGridFullCells);
 }
 function drawContours(l,result){
   ctx.strokeStyle='#243a50';ctx.lineCap='round';ctx.lineJoin='round';
@@ -302,9 +319,21 @@ function draw(){
     $('tileText').textContent=`WMTS: ${loaded}/${tiles.length} Kacheln · ${style?.label||'SWISSIMAGE'} · Zoom ${z}`;
   }
   finishFrame(l);
-  const gameGrid=currentGameGrid(l);
-  if(gameGrid)drawGameGridCanvas(ctx,l,gameGrid);
-  drawGameDrawingCanvas(ctx,l,drawing,{pending:drawTool==='route'?pendingStart:null});
+  let gameGrid=null,gridError=null;
+  try{gameGrid=currentGameGrid(l);}catch(err){gridError=errorText(err);$('gameGridInfo').textContent=gridError;}
+  if(gameGrid?.fullCellsOnly){
+    drawGameDrawingCanvas(ctx,l,drawing,{pending:drawTool==='route'?pendingStart:null});
+    maskIncompleteCanvas(ctx,l,gameGrid);
+    drawGameGridCanvas(ctx,l,gameGrid);
+  }else{
+    if(gameGrid)drawGameGridCanvas(ctx,l,gameGrid);
+    drawGameDrawingCanvas(ctx,l,drawing,{pending:drawTool==='route'?pendingStart:null});
+  }
+  if(gameGrid?.fullCellsOnly){
+    $('gameGridInfo').textContent=gameGrid.empty
+      ?'Kein vollständiges Rasterfeld im Ausschnitt! Kleinere Rasterweite oder grösseren Kartenausschnitt wählen.'
+      :`${gameGrid.cols.length} ganze Spalten × ${gameGrid.rows.length} ganze Zeilen = ${gameGrid.cols.length*gameGrid.rows.length} vollständige Felder. Abgeschnittene Kacheln sind weiss ausgeblendet.`;
+  }else if(!gridError)$('gameGridInfo').textContent='Aus: Randfelder werden wie bisher angezeigt.';
   document.querySelector('.map-credit').textContent=drawing.routes.length?'© swisstopo · Routing: © OpenStreetMap-Mitwirkende':'© swisstopo';
   const n=mode==='kontur'?'Höhenlinien – swissALTI³D':SOURCES[mode].label;
   $('extentText').textContent=`${(l.groundW/1000).toFixed(2)} × ${(l.groundH/1000).toFixed(2)} km Gelände`;
@@ -513,6 +542,8 @@ async function runTask(fn){
 async function downloadPdf(){
   await runTask(async signal=>{
     const l=layout(cfg());
+    const exportGrid=currentGameGrid(l);
+    if(exportGrid?.empty&&!(mode==='kontur'&&$('contourBooklet').checked))throw new Error('Es passt keine vollständige Kachel in den Ausschnitt. Bitte Rasterweite verkleinern oder Ausschnitt vergrössern.');
     if(mode==='kontur'){
       if($('contourBooklet').checked){
         // Den Dateidialog VOR dem asynchronen Geländedownload öffnen,
@@ -588,8 +619,10 @@ function ensureContours(){
 function downloadSvg(){
   try{
     const {result,l}=ensureContours();const stroke=Number($('stroke').value),majorEvery=Number($('majorEvery').value);
+    const grid=currentGameGrid(l);
+    if(grid?.empty)throw new Error('Kein vollständiges Spielfeld im Ausschnitt. Rasterweite oder Kartenausschnitt ändern.');
     const baseSvg=svgForContours(result,l,{stroke,majorEvery});
-    const withDrawings=baseSvg.replace('</svg>',drawingGridSvg(l,drawing,currentGameGrid(l))+'\n</svg>');
+    const withDrawings=baseSvg.replace('</svg>',drawingGridSvg(l,drawing,grid)+'\n</svg>');
     saveBlob(withDrawings,'Hoehenlinien_'+fileStem()+'.svg','image/svg+xml;charset=utf-8');
     status('SVG-Gesamtkarte erstellt (echte Vektorkonturen).','success');
   }catch(e){status(errorText(e),'error');}
@@ -690,7 +723,16 @@ $('selectCanton').addEventListener('click',async()=>{
   }catch(e){status('Kantonswahl fehlgeschlagen: '+errorText(e),'error');}
 });
 $('exportSource').addEventListener('change',schedule);
-$('gameGridEnabled').addEventListener('change',schedule);
+$('gameGridEnabled').addEventListener('change',()=>{
+  if(!$('gameGridEnabled').checked)$('gameGridFullCells').checked=false;
+  $('gameGridFullCells').disabled=!$('gameGridEnabled').checked;
+  schedule();
+});
+$('gameGridFullCells').addEventListener('change',()=>{
+  if($('gameGridFullCells').checked)$('gameGridEnabled').checked=true;
+  $('gameGridFullCells').disabled=!$('gameGridEnabled').checked;
+  schedule();
+});
 $('mapFiles').addEventListener('change',()=>{
   status(`${$('mapFiles').files.length} lokale Karten-GeoTIFFs ausgewählt.`);
   if($('mapFiles').files.length&&$('exportSource').value==='wmts')$('exportSource').value='original';
@@ -774,4 +816,5 @@ for(const event of ['pointerup','pointercancel'])canvas.addEventListener(event,(
 canvas.addEventListener('wheel',e=>{e.preventDefault();$('scale').value=Math.max(100,Math.min(2500000,Math.round(cfg().scale*(e.deltaY>0?1.18:1/1.18)/100)*100));invalidateContours();schedule();},{passive:false});
 window.addEventListener('resize',()=>schedule());
 syncPaperFields();
+$('gameGridFullCells').disabled=!$('gameGridEnabled').checked;
 schedule(false);

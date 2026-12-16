@@ -1,4 +1,5 @@
-import {toPaper} from './core.mjs?v=3.6';
+import {toPaper} from './core.mjs?v=3.7';
+import {gridFrame,excludedGridRects,gridLabelsPosition} from './grid.mjs?v=3.7';
 export const SPIELFARBEN=Object.freeze([
   ['gelb','#f0cd14'],['gruen','#0c8f48'],['rot','#df313b'],['blau','#236bc5'],
   ['hellblau','#43c0ed'],['hellgruen','#7cd442'],['rosa','#ed76a6'],
@@ -115,26 +116,34 @@ export function findDrawingAt(l,drawing,e,n,thresholdMm=4){
   return null;
 }
 /** Add vector annotation layers to the existing whole-sheet contour SVG export. */
+/** Drawings and grid over the height-contour SVG; exact white masks for cut cells. */
 export function drawingGridSvg(l,drawing,grid){
   const tags=[];
-  if(grid){
-    tags.push('<g fill="none" stroke="#43556b" stroke-width=".14">');
+  const full=Boolean(grid?.fullCellsOnly);
+  if(full){
+    const frame=gridFrame(l,grid);
+    tags.push('<g fill="#fff" stroke="none">');
+    for(const r of excludedGridRects(l,grid))tags.push(`<rect x="${r.x.toFixed(5)}" y="${r.y.toFixed(5)}" width="${r.w.toFixed(5)}" height="${r.h.toFixed(5)}"/>`);
+    tags.push('</g>');
+    if(frame)tags.push(`<defs><clipPath id="spielfeld-voll"><rect x="${frame.x.toFixed(5)}" y="${frame.y.toFixed(5)}" width="${frame.w.toFixed(5)}" height="${frame.h.toFixed(5)}"/></clipPath></defs>`);
+  }
+  if(grid&&!grid.empty){
+    const f=gridFrame(l,grid),labels=gridLabelsPosition(l,grid);
+    tags.push(`<g clip-path="url(#karte)" fill="none" stroke="#43556b" stroke-width=".14">`);
     for(const e of grid.vertical){const x=l.margin+(e-l.b.minE)*1000/l.scale;
-      tags.push(`<line x1="${x.toFixed(4)}" x2="${x.toFixed(4)}" y1="${l.margin}" y2="${l.margin+l.innerH}"/>`);}
+      tags.push(`<line x1="${x.toFixed(4)}" x2="${x.toFixed(4)}" y1="${f.y.toFixed(4)}" y2="${(f.y+f.h).toFixed(4)}"/>`);}
     for(const n of grid.horizontal){const y=l.margin+(l.b.maxN-n)*1000/l.scale;
-      tags.push(`<line y1="${y.toFixed(4)}" y2="${y.toFixed(4)}" x1="${l.margin}" x2="${l.margin+l.innerW}"/>`);}
+      tags.push(`<line y1="${y.toFixed(4)}" y2="${y.toFixed(4)}" x1="${f.x.toFixed(4)}" x2="${(f.x+f.w).toFixed(4)}"/>`);}
     tags.push('</g>','<g font-family="Arial,sans-serif" font-size="3.1" fill="#2d3d54" text-anchor="middle">');
-    const top=l.margin>=5?l.margin*.5:l.margin+2.2;
-    const bottom=l.margin>=5?l.margin+l.innerH+l.margin*.5:l.margin+l.innerH-2.2;
-    const left=l.margin>=5?l.margin*.5:l.margin+2.2;
-    const right=l.margin>=5?l.margin+l.innerW+l.margin*.5:l.margin+l.innerW-2.2;
     for(const col of grid.cols){const x=l.margin+(col.center-l.b.minE)*1000/l.scale;
-      tags.push(`<text x="${x.toFixed(4)}" y="${top.toFixed(4)}">${col.label}</text><text x="${x.toFixed(4)}" y="${bottom.toFixed(4)}">${col.label}</text>`);}
+      tags.push(`<text x="${x.toFixed(4)}" y="${labels.top.toFixed(4)}">${col.label}</text><text x="${x.toFixed(4)}" y="${labels.bottom.toFixed(4)}">${col.label}</text>`);}
     for(const row of grid.rows){const y=l.margin+(l.b.maxN-row.center)*1000/l.scale+1;
-      tags.push(`<text x="${left.toFixed(4)}" y="${y.toFixed(4)}">${row.label}</text><text x="${right.toFixed(4)}" y="${y.toFixed(4)}">${row.label}</text>`);}
+      tags.push(`<text x="${labels.left.toFixed(4)}" y="${y.toFixed(4)}">${row.label}</text><text x="${labels.right.toFixed(4)}" y="${y.toFixed(4)}">${row.label}</text>`);}
     tags.push('</g>');
   }
-  tags.push(`<g clip-path="url(#karte)" stroke-linejoin="round" stroke-linecap="round">`);
+  const clip=(full&&!grid.empty)?'spielfeld-voll':'karte';
+  if(grid?.empty)return tags.join('\n');
+  tags.push(`<g clip-path="url(#${clip})" stroke-linejoin="round" stroke-linecap="round">`);
   for(const route of drawing.routes)for(const leg of route.legs){
     if(leg.points.length<2)continue;
     const path=leg.points.map((pt,i)=>{const [x,y]=toPaper(l,pt.e,pt.n);return `${i?'L':'M'}${x.toFixed(4)} ${y.toFixed(4)}`;}).join(' ');
