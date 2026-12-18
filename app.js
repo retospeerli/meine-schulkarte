@@ -896,7 +896,7 @@ $('gameGridFullCells').disabled=!$('gameGridEnabled').checked;
 schedule(false);
 
 // Optional extension, isolated from map initialisation and export.
-import('./profile.mjs?v=3.8.2').then(m=>m.install({
+import('./profile.mjs?v=3.8.3').then(m=>m.install({
   layoutNow:()=>layout(cfg()), routes:()=>drawing.routes,
   move:()=>activateDrawTool('move'), busy:()=>working||routeBusy
 })).catch(err=>{console.error(err);$('cutHint').textContent='Profilmodul konnte nicht geladen werden.'});

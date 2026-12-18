@@ -106,7 +106,7 @@ export function install({layoutNow,routes,move,busy}){
       const map=!box;
       let sheets;
       if(map){
-        const {terrain,worksheets}=await import('./worksheet.mjs?v=3.8.2');
+        const {terrain,worksheets}=await import('./worksheet.mjs?v=3.8.3');
         cached??=await terrain(points,signal,t=>msg.textContent=t);
         signal.throwIfAborted();
         const controls=document.createElement('div');
