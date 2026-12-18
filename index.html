@@ -10,10 +10,10 @@
 <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/geotiff@2.1.4-beta.1/dist-browser/geotiff.js"></script>
-<script type="module" src="./app.js?v=3.8.3"></script>
+<script type="module" src="./app.js?v=3.8.4"></script>
 </head>
 <body>
-<header class="topbar"><div class="brand"><span class="mark">CH</span><div><strong>Schweizer Kartengenerator</strong><small>Landeskarten · Luftbilder · Kartonreliefs</small></div></div><span class="version">Version 3.8.3 · GitHub Pages</span></header>
+<header class="topbar"><div class="brand"><span class="mark">CH</span><div><strong>Schweizer Kartengenerator</strong><small>Landeskarten · Luftbilder · Kartonreliefs</small></div></div><span class="version">Version 3.8.4 · GitHub Pages</span></header>
 <main class="shell">
 <aside class="settings">
   <details class="settings-panel"><summary><h2><span class="step">1</span> Kartentyp</h2></summary><div class="settings-panel-body">
@@ -78,6 +78,13 @@
       <option value="rail">Bahn – von Bahnhof zu Bahnhof</option>
       <option value="boat">Schiff – zwischen Anlegestellen</option>
     </select>
+    <div id="railPanel" hidden>
+      <label>Bahnnetz<select id="railKind"><option value="rail">Eisenbahn inkl. Zahnradbahn</option><option value="tram">Tram und Metro</option><option value="fun">Standseilbahn</option><option value="air">Luftseilbahn und Sesselbahn</option><option value="segment">Einzelner Abschnitt · alle Bahnen</option></select></label>
+      <div id="stationControls"><label>Station suchen<input id="railName" autocomplete="off" placeholder="z. B. Wädenswil"></label>
+      <div id="railMatches" style="display:grid;gap:3px;max-height:145px;overflow:auto"></div>
+      <p class="hint">Auf die Karte klicken oder einen Bahnhof aus der Suche wählen. Der nächste Bahnhof im Umkreis von 1,5 km wird übernommen. Esc beendet die Route.</p></div>
+      <p class="hint" id="segmentHint" hidden>Direkt auf eine Bahnlinie klicken. Der nächste BAV-Abschnitt wird vollständig gezeichnet. Bei parallelen Linien vorher hineinzoomen.</p>
+    </div>
     <label>Linienfarbe</label>
     <div id="drawingColors" class="color-palette" role="group" aria-label="Linienfarbe">
       <button type="button" data-color="gelb" style="--swatch:#f0cd14" aria-label="Gelb" title="Gelb"></button>
@@ -94,7 +101,7 @@
     <div id="drawingItems" class="drawing-items" aria-label="Erstellte Spielfelder"></div>
     <div class="two"><button id="drawingUndo" class="secondary full" type="button">Letzten Schritt zurück</button><button id="drawingClear" class="secondary full" type="button">Alles löschen</button></div>
     <div class="two"><button id="drawingExport" class="secondary full" type="button">Spielfeld speichern</button><label class="upload compact-upload">Spielfeld laden<input id="drawingImport" type="file" accept="application/json,.json"></label></div>
-    <p class="hint">Auto/Fuss: kürzester zulässiger Weg (OSM / Valhalla). Bahn: kartierte Gleise, Schiff: kartierte Fährlinien (OSM / Overpass). Keine Ersatzgeraden. Schiffe benötigen verknüpfte Routen und Anlegestellen. Das OSM-Netz kann von swisstopo abweichen. Internet erforderlich. Linien bleiben an LV95-Koordinaten; Spielfiguren sind im Druck immer 12 mm gross.</p>
+    <p class="hint">Auto/Fuss: kürzester zulässiger Weg (OSM / Valhalla). Bahn: Schweizer Schienennetz und Haltestellen © BAV, ohne Fahrplanprüfung. Schiff: kartierte Fährlinien (OSM / Overpass). Keine Ersatzgeraden. Schiffe benötigen verknüpfte Routen und Anlegestellen. Das OSM-Netz kann von swisstopo abweichen. Internet für Auto, Fuss und Schiff erforderlich. Linien bleiben an LV95-Koordinaten; Spielfiguren sind im Druck immer 12 mm gross.</p>
   </div></details>
   <details class="settings-panel" id="profiles"><summary><h2><span class="step">5b</span> Höhenprofil · Arbeitsblatt</h2></summary><div class="settings-panel-body"><div class="two"><label>Äquidistanz (m)<select id="cutStep"><option>2</option><option>5</option><option>10</option><option selected>20</option><option>25</option><option>50</option><option>100</option><option>200</option><option>500</option></select></label><label>Überhöhung (×)<input type="number" min="0.1" step="0.01" value="5" id="cutFactor"></label></div><button id="cut" disabled>Schnittlinie zeichnen</button><p class="hint" id="cutHint" aria-live="polite">A und B auf der Karte anklicken. Du erhältst ein Arbeitsblatt und eine Lösung mit aufgehellter Landeskarte und Höhenlinien (swissALTI³D). Für Wege wählst du «Höhenprofil» bei der Route unter Spielfelder.</p></div></details>
   <details class="settings-panel" id="contourSettings" hidden open><summary><h2><span class="step">6</span> Höhenlinien für Graukarton</h2></summary><div class="settings-panel-body">

@@ -84,6 +84,12 @@ function refreshDrawingItems(){
   $('drawingUndo').disabled=!drawingHistory.length&&!pendingStart;
   $('drawingClear').disabled=!drawingCount(drawing);
 }
+function routeCredit(){
+  const sources=[];
+  if(drawing.routes.some(r=>r.legs.some(l=>l.source?.startsWith('BAV'))))sources.push('BAV');
+  if(drawing.routes.some(r=>r.legs.some(l=>!l.source?.startsWith('BAV'))))sources.push('OpenStreetMap-Mitwirkende');
+  return sources.join(' + ');
+}
 function commitDrawing(){saveDrawingState();refreshDrawingItems();schedule(false);}
 function activateDrawTool(tool){
   if(!['move','route','circle','erase'].includes(tool))return;
@@ -97,24 +103,76 @@ function activateDrawTool(tool){
     erase:'Auf eine Linie klicken: Alle Etappen dieser Route werden gelöscht. Spielfiguren lassen sich ebenfalls löschen.'};
   drawingDescription(hints[tool]);schedule(false);
 }
+const railway=()=>import('./bahn.mjs?v=3.8.4');
+const normalName=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+async function findRailStops(){
+  const list=$('railMatches'),q=normalName($('railName').value);
+  list.replaceChildren();
+  if(!q)return;
+  try{
+    const {stations}=await railway();
+    if(q!==normalName($('railName').value))return;
+    const hits=stations.filter(s=>s.kind===$('railKind').value&&normalName(s.name).includes(q)).sort((a,b)=>normalName(a.name).indexOf(q)-normalName(b.name).indexOf(q));
+    for(const st of hits.slice(0,12)){
+      const btn=document.createElement('button');btn.type='button';btn.textContent=st.name;
+      btn.onclick=()=>{
+        if(routeBusy||$('transportMode').value!=='rail')return;
+        if(drawTool!=='route')activateDrawTool('route');
+        $('railName').value='';list.replaceChildren();void routeClick(st);
+      };
+      list.append(btn);
+    }
+    if(!hits.length)list.textContent='Kein passender Bahnhof.';
+  }catch{list.textContent='Bahnnetz fehlt. bahn.mjs und bahnnetz.mjs prüfen.'}
+}
+function syncRailKind(){
+  const direct=$('railKind').value==='segment';
+  $('stationControls').hidden=direct;$('segmentHint').hidden=!direct;
+  drawingDescription(direct?'Auf den gewünschten Streckenabschnitt klicken.':'Startstation in der Nähe anklicken oder suchen.');
+}
+$('railKind').addEventListener('change',()=>{activateDrawTool('route');$('railName').value='';$('railMatches').replaceChildren();syncRailKind();});
+$('railName').addEventListener('input',findRailStops);
+$('railName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('railMatches').querySelector('button')?.click()}});
 async function routeClick(clicked){
   if(routeBusy)return;
+  if($('transportMode').value==='rail'){
+    routeBusy=true;const task=routeAbort=new AbortController();
+    try{
+      const rail=await railway();
+      if(task.signal.aborted)return;
+      if($('railKind').value==='segment'){
+        const leg=rail.sectionAt(clicked);
+        rememberDrawing();drawing.routes.push({id:drawId(),mode:'rail',color:drawColor,legs:[leg]});
+        commitDrawing();drawingDescription('BAV-Abschnitt gezeichnet · '+(leg.distance/1000).toFixed(2)+' km. Weiteren Abschnitt anklicken oder Esc drücken.');
+        return;
+      }
+      if(clicked.id==null)clicked=rail.nearest(clicked,$('railKind').value);
+      if(!pendingStart){
+        pendingStart=clicked;refreshDrawingItems();schedule(false);
+        drawingDescription('Startbahnhof '+clicked.name+' · Nächstes Ziel anklicken oder suchen.');
+        return;
+      }
+    }catch(err){
+      if(!task.signal.aborted)drawingDescription('Bahn: '+errorText(err));
+      return;
+    }finally{if(routeAbort===task){routeBusy=false;routeAbort=null}}
+  }
   if(!pendingStart){pendingStart=clicked;drawingDescription('Startpunkt gesetzt. Nächstes Ziel anklicken – die kürzeste erlaubte Strecke wird berechnet.');schedule(false);return;}
   if(Math.hypot(clicked.e-pendingStart.e,clicked.n-pendingStart.n)<3){drawingDescription('Start und Ziel liegen zu nahe beieinander.');return;}
   const from=pendingStart,transport=$('transportMode').value;
   routeBusy=true;routeAbort=new AbortController();const signal=routeAbort.signal;
   drawingDescription(`Suche ${TRANSPORT[transport]}-Verbindung im Streckennetz …`);
   try{
-    const leg=await calculateRoute(from,clicked,transport,{signal});
+    const leg=transport==='rail'?(await railway()).railLeg(from,clicked):await calculateRoute(from,clicked,transport,{signal});
     if(signal.aborted||drawTool!=='route'||$('transportMode').value!==transport)return;
     rememberDrawing();
     let group=drawing.routes.find(r=>r.id===activeRouteId);
     if(!group){group={id:drawId(),mode:transport,color:drawColor,legs:[]};drawing.routes.push(group);activeRouteId=group.id;}
-    group.legs.push(leg);pendingStart=clicked;
+    group.legs.push(...(leg.legs||[leg]));pendingStart=clicked;
     commitDrawing();
-    drawingDescription(`Etappe ${group.legs.length} fertig · ${(leg.distance/1000).toFixed(2)} km · ${leg.source}. Weiteres Ziel anklicken oder Esc zum Beenden.`);
+    drawingDescription(`${transport==='rail'?leg.snappedStops.join(' → ')+' · ':''}${transport==='rail'?'Strecke':'Etappe '+group.legs.length} fertig · ${(leg.distance/1000).toFixed(2)} km · ${leg.source}. Weiteres Ziel anklicken oder Esc zum Beenden.`);
   }catch(err){if(err.name!=='AbortError'){drawingDescription(`Keine Route gezeichnet: ${errorText(err)} Bitte einen anderen Zielpunkt wählen.`);status('Routing: '+errorText(err),'error');}}
-  finally{routeBusy=false;routeAbort=null;schedule(false);}
+  finally{if(routeAbort?.signal===signal){routeBusy=false;routeAbort=null;schedule(false);}}
 }
 function drawingClick(event){
   if(working||drawTool==='move'||routeBusy||event.shiftKey||event.button===1)return;
@@ -158,7 +216,7 @@ async function overlayStream(pdf,l){
     if(grid)await drawGameGridStreaming(pdf,l,grid);
     await drawGameDrawingStreaming(pdf,l,drawing);
   }
-  if(drawing.routes.length)await pdf.drawTextMm('(c) OpenStreetMap-Mitwirkende',5,l.h-2.1,{sizePt:7,rgb:[45,61,84]});
+  if(drawing.routes.length)await pdf.drawTextMm('(c) '+routeCredit(),5,l.h-2.1,{sizePt:7,rgb:[45,61,84]});
 }
 
 function cfg(){return {
@@ -380,7 +438,7 @@ function draw(){
       ?'Kein vollständiges Rasterfeld im Ausschnitt! Kleinere Rasterweite oder grösseren Kartenausschnitt wählen.'
       :`${gameGrid.cols.length} ganze Spalten × ${gameGrid.rows.length} ganze Zeilen = ${gameGrid.cols.length*gameGrid.rows.length} vollständige Felder. Abgeschnittene Kacheln sind weiss ausgeblendet.`;
   }else if(!gridError)$('gameGridInfo').textContent='Aus: Randfelder werden wie bisher angezeigt.';
-  document.querySelector('.map-credit').textContent=drawing.routes.length?'© swisstopo · Routing: © OpenStreetMap-Mitwirkende':'© swisstopo';
+  document.querySelector('.map-credit').textContent=drawing.routes.length?'© swisstopo · Routing: © '+routeCredit():'© swisstopo';
   const n=mode==='kontur'?'Höhenlinien – swissALTI³D':SOURCES[mode].label;
   $('extentText').textContent=`${(l.groundW/1000).toFixed(2)} × ${(l.groundH/1000).toFixed(2)} km Gelände`;
   $('detailText').textContent=`Zentrum: ${format(l.e)} / ${format(l.n)} · ${n}`;
@@ -432,7 +490,7 @@ function freshPdf(l){
   return pdf;
 }
 function addAttribution(pdf,l){
-  const txt=drawing.routes.length?`© swisstopo · © OpenStreetMap-Mitwirkende · 1:${format(l.scale)}`:`© swisstopo · 1:${format(l.scale)}`;
+  const txt=drawing.routes.length?`© swisstopo · © ${routeCredit()} · 1:${format(l.scale)}`:`© swisstopo · 1:${format(l.scale)}`;
   pdf.setFont('helvetica','normal');pdf.setFontSize(7);
   const tw=pdf.getTextWidth(txt);const x=l.w-2-tw;
   pdf.setFillColor(255,255,255);pdf.rect(x-1.5,l.h-5.5,tw+3,4.6,'F');
@@ -792,7 +850,15 @@ for(const button of document.querySelectorAll('#drawingColors button'))button.ad
   drawingDescription(`Linienfarbe: ${button.title}. ${drawTool==='route'?'Neue Route beginnt mit dem nächsten Klick.':''}`);
   schedule(false);
 });
-$('transportMode').addEventListener('change',()=>{endRouteEditing();drawingDescription(`Verkehrsmittel: ${TRANSPORT[$('transportMode').value]}. Startpunkt anklicken.`);schedule(false);});
+$('transportMode').addEventListener('change',()=>{
+  const rail=$('transportMode').value==='rail';
+  $('railPanel').hidden=!rail;$('railMatches').replaceChildren();$('railName').value='';
+  if(rail){
+    activateDrawTool('route');syncRailKind();
+    railway().catch(()=>drawingDescription('Bahnnetz konnte nicht geladen werden. bahn.mjs und bahnnetz.mjs prüfen.'));
+    return;
+  }
+  endRouteEditing();drawingDescription(`Verkehrsmittel: ${TRANSPORT[$('transportMode').value]}. Startpunkt anklicken.`);schedule(false);});
 $('drawingUndo').addEventListener('click',()=>{
   if(routeBusy)return;
   if(pendingStart&&!activeRouteId){endRouteEditing();drawingDescription('Unfertiger Startpunkt aufgehoben.');schedule(false);refreshDrawingItems();return;}
